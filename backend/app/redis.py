@@ -40,6 +40,32 @@ if LOCAL_DEV:
             for k in keys:
                 _store.pop(k, None)
 
+        async def getdel(self, key: str) -> str | None:
+            value = await self.get(key)
+            _store.pop(key, None)
+            return value
+
+        async def compare_delete(self, key: str, expected: str) -> bool:
+            value = await self.get(key)
+            if value != expected:
+                return False
+            _store.pop(key, None)
+            return True
+
+        async def incr(self, key: str) -> int:
+            current = await self.get(key)
+            count = int(current or 0) + 1
+            expires_at = _store[key][1] if current is not None else float('inf')
+            _store[key] = (str(count), expires_at)
+            return count
+
+        async def expire(self, key: str, seconds: int) -> bool:
+            current = await self.get(key)
+            if current is None:
+                return False
+            _store[key] = (current, time.time() + seconds)
+            return True
+
         async def ttl(self, key: str) -> int:
             entry = _store.get(key)
             if entry is None:
@@ -89,3 +115,13 @@ else:
         if _pool:
             await _pool.disconnect()
             _pool = None
+
+
+async def consume_matching_code(redis, key: str, expected: str) -> bool:
+    """Atomically consume this value, preserving a concurrently reissued code."""
+    if LOCAL_DEV:
+        return await redis.compare_delete(key, expected)
+    return bool(await redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+        "return redis.call('DEL', KEYS[1]) else return 0 end", 1, key, expected,
+    ))

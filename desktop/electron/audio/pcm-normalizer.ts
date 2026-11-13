@@ -1,7 +1,7 @@
 /**
  * PcmNormalizer —— 音频重采样和归一化
  *
- * 必须和 Android 端字节级等价：
+ * 单/双声道与原有协议保持一致；桌面环绕输出需要包含中置等其他声道：
  *   - 线性插值重采样，sourceStep = inputRate / 16000
  *   - 立体声→单声道：(L + R) / 2
  *   - 输出：16kHz，mono，PCM16 LE
@@ -28,7 +28,7 @@ export function normalizePcm(
   inputRate: number,
   inputChannels: number,
 ): Buffer {
-  if (inputChannels === 0 || input.length === 0) {
+  if (!Number.isInteger(inputChannels) || inputChannels < 1 || !Number.isFinite(inputRate) || inputRate <= 0 || input.length < inputChannels * 2) {
     return Buffer.alloc(0);
   }
 
@@ -52,17 +52,17 @@ export function normalizePcm(
       const s1 = input.readInt16LE(idx1);
       sample = s0 + (s1 - s0) * frac;
     } else {
-      // Stereo → mono: (L + R) / 2，再线性插值
+      // Include every channel: dialogue on 5.1/7.1 center must not disappear.
       const byteIdx0 = Math.min(srcIdx * 2 * inputChannels, input.length - 2 * inputChannels);
       const byteIdx1 = Math.min((srcIdx + 1) * 2 * inputChannels, input.length - 2 * inputChannels);
 
-      const l0 = input.readInt16LE(byteIdx0);
-      const r0 = input.readInt16LE(byteIdx0 + 2);
-      const l1 = input.readInt16LE(byteIdx1);
-      const r1 = input.readInt16LE(byteIdx1 + 2);
-
-      const m0 = Math.round((l0 + r0) / 2);
-      const m1 = Math.round((l1 + r1) / 2);
+      let sum0 = 0; let sum1 = 0;
+      for (let channel = 0; channel < inputChannels; channel++) {
+        sum0 += input.readInt16LE(byteIdx0 + channel * 2);
+        sum1 += input.readInt16LE(byteIdx1 + channel * 2);
+      }
+      const m0 = Math.round(sum0 / inputChannels);
+      const m1 = Math.round(sum1 / inputChannels);
       sample = Math.round(m0 + (m1 - m0) * frac);
     }
 
@@ -82,6 +82,7 @@ export function normalizePcmFast(
   inputRate: number,
   inputChannels: number,
 ): Buffer {
+  if (!Number.isInteger(inputChannels) || inputChannels < 1 || !Number.isFinite(inputRate) || inputRate <= 0 || input.length < inputChannels * 2) return Buffer.alloc(0);
   if (inputChannels <= 1) {
     // 简单降采样：每 N 个样本取 1 个
     const sourceStep = inputRate / TARGET_RATE;
@@ -99,7 +100,7 @@ export function normalizePcmFast(
     return output;
   }
 
-  // Stereo fast: nearest-neighbor
+  // All-channel downmix with nearest-neighbor sampling.
   const sourceStep = inputRate / TARGET_RATE;
   const frameSize = 2 * inputChannels;
   const inputFrames = Math.floor(input.length / frameSize);
@@ -110,9 +111,9 @@ export function normalizePcmFast(
     const srcFrame = Math.floor(i * sourceStep);
     const byteIdx = srcFrame * frameSize;
     if (byteIdx + 3 < input.length) {
-      const l = input.readInt16LE(byteIdx);
-      const r = input.readInt16LE(byteIdx + 2);
-      const mono = Math.round((l + r) / 2);
+      let sum = 0;
+      for (let channel = 0; channel < inputChannels; channel++) sum += input.readInt16LE(byteIdx + channel * 2);
+      const mono = Math.round(sum / inputChannels);
       const clamped = Math.max(-32768, Math.min(32767, mono));
       output.writeInt16LE(clamped, i * 2);
     }

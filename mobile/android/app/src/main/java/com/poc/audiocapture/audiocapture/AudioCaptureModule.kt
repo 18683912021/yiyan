@@ -1,651 +1,229 @@
 package com.poc.audiocapture.audiocapture
 
 import android.Manifest
-import android.app.Activity
-import android.content.ComponentName
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
-import android.net.Uri
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
-import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Base64
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.facebook.react.bridge.ActivityEventListener
-import com.facebook.react.bridge.Arguments
-import com.facebook.react.bridge.LifecycleEventListener
-import com.facebook.react.bridge.Promise
-import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReactContextBaseJavaModule
-import com.facebook.react.bridge.ReactMethod
-import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.WritableArray
-import com.facebook.react.bridge.WritableMap
+import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import org.json.JSONObject
 import java.io.File
-import java.util.ArrayDeque
-import java.util.UUID
+import android.app.Activity
 
-class AudioCaptureModule(
-    private val context: ReactApplicationContext,
-) : ReactContextBaseJavaModule(context),
-    ActivityEventListener,
-    LifecycleEventListener,
-    AudioCaptureService.Listener {
+/** Foreground, microphone-only PCM capture. No projection, phone audio or audio files. */
+class AudioCaptureModule(private val context: ReactApplicationContext) :
+    ReactContextBaseJavaModule(context), LifecycleEventListener {
+  private var wireId = ""
+  private val transport = TranslationSocket({ type, data -> emit("TranslationWire", Arguments.createMap().apply {
+    putString("id", wireId); putString("type", type); putString("data", data)
+  }) }, { reason -> interrupt(reason) })
+  @ReactMethod fun connectWire(id: String, url: String, token: String, promise: Promise) {
+    try { wireId = id; transport.connect(url, token); promise.resolve(null) } catch (error: Exception) { promise.reject("WIRE", error.message, error) }
+  }
+  @ReactMethod fun sendWire(text: String) { runCatching { transport.text(text) } }
+  @ReactMethod fun sendAudio(base64: String) { runCatching { transport.audio(Base64.decode(base64, Base64.NO_WRAP)) } }
+  @ReactMethod fun closeWire() { transport.close() }
+  @Volatile private var recorder: AudioRecord? = null
+  private var worker: Thread? = null
+  @Volatile private var overlayEnabled = false
+  @Volatile private var foreground = false
+  private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+  private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
-  private data class PendingServiceAction(
-      val onReady: (AudioCaptureService) -> Unit,
-      val onFailure: (Throwable) -> Unit,
-  )
-
-  private var service: AudioCaptureService? = null
-  private var serviceBound = false
-  private var bindingInProgress = false
-  private val pendingActions = ArrayDeque<PendingServiceAction>()
-
-  private var pendingProjectionPromise: Promise? = null
-  private var projectionConsent: AudioCaptureService.ProjectionConsent? = null
-  private var listenerCount = 0
-
-  private val serviceConnection = object : ServiceConnection {
-    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-      val connected = (binder as? AudioCaptureService.LocalBinder)?.service()
-      if (connected == null) {
-        failPendingActions(CaptureException(
-            code = "E_SERVICE_BIND",
-            stage = "service",
-            message = "Audio capture service returned an invalid binder",
-        ))
-        return
-      }
-      service = connected
-      serviceBound = true
-      bindingInProgress = false
-      connected.addListener(this@AudioCaptureModule)
-      drainPendingActions(connected)
-    }
-
-    override fun onServiceDisconnected(name: ComponentName?) {
-      service?.removeListener(this@AudioCaptureModule)
-      service = null
-      serviceBound = false
-      bindingInProgress = false
-    }
-
-    override fun onBindingDied(name: ComponentName?) {
-      onServiceDisconnected(name)
-      failPendingActions(CaptureException(
-          code = "E_SERVICE_DIED",
-          stage = "service",
-          message = "Audio capture service binding died",
-      ))
+  private var exportPromise: Promise? = null
+  private var exportText: String? = null
+  private val exportListener = object : BaseActivityEventListener() {
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+      if (requestCode != 12014) return
+      val promise = exportPromise ?: return
+      val content = exportText ?: ""
+      exportPromise = null; exportText = null
+      if (resultCode != Activity.RESULT_OK || data?.data == null) { promise.resolve(null); return }
+      val uri = data.data!!
+      Thread({
+        try { (context.contentResolver.openOutputStream(uri) ?: error("无法写入文件")).use { it.write(content.toByteArray(Charsets.UTF_8)) }; promise.resolve(uri.toString()) }
+        catch (error: Exception) { promise.reject("EXPORT", error.message, error) }
+      }, "yiyan-export").start()
     }
   }
-
-  init {
-    context.addActivityEventListener(this)
-    context.addLifecycleEventListener(this)
-    ensureServiceBound()
-  }
-
-  override fun getName(): String = NAME
-
-  @ReactMethod
-  fun getCapabilities(promise: Promise) {
-    val map = Arguments.createMap().apply {
-      putInt("apiLevel", Build.VERSION.SDK_INT)
-      putBoolean("microphone", true)
-      putBoolean("systemAudio", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-      putInt("outputSampleRate", PcmNormalizer.OUTPUT_FORMAT.sampleRate)
-      putInt("outputChannels", PcmNormalizer.OUTPUT_FORMAT.channelCount)
-      putInt("outputBitDepth", PcmNormalizer.OUTPUT_FORMAT.bitsPerSample)
-      putInt("chunkDurationMs", 40)
-    }
-    promise.resolve(map)
-  }
-
-  @ReactMethod
-  fun requestProjectionConsent(promise: Promise) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      promise.reject("E_SYSTEM_AUDIO_UNSUPPORTED", "System audio capture requires Android 10 or newer")
-      return
-    }
-    if (pendingProjectionPromise != null) {
-      promise.reject("E_INVALID_STATE", "A MediaProjection request is already active")
-      return
-    }
-    val activity = currentActivity
-    if (activity == null) {
-      promise.reject("E_ACTIVITY", "No foreground Activity is available")
-      return
-    }
-
-    val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-    pendingProjectionPromise = promise
-    projectionConsent = null
+  init { context.addLifecycleEventListener(this); context.addActivityEventListener(exportListener) }
+  @ReactMethod fun exportFile(name: String, text: String, promise: Promise) {
+    if (exportPromise != null) { promise.reject("BUSY", "请先完成当前导出"); return }
     try {
-      activity.startActivityForResult(manager.createScreenCaptureIntent(), PROJECTION_REQUEST_CODE)
-    } catch (error: Throwable) {
-      pendingProjectionPromise = null
-      promise.reject("E_PROJECTION_REQUEST", error.message, error)
-    }
+      val activity = currentActivity ?: error("请回到译言后导出")
+      exportPromise = promise; exportText = text
+      activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE); type = when { name.endsWith(".srt", true) -> "application/x-subrip"; name.endsWith(".vtt", true) -> "text/vtt"; else -> "text/plain" }
+        putExtra(Intent.EXTRA_TITLE, name.replace('\n', ' ').replace('\r', ' ').replace(Regex("[/\\\\:*?\"<>|]"), "_").take(120))
+      }, 12014)
+    } catch (error: Exception) { exportPromise = null; exportText = null; promise.reject("EXPORT", error.message, error) }
   }
+  override fun getName() = "AudioCapture"
+  @ReactMethod fun addListener(name: String) = Unit
+  @ReactMethod fun removeListeners(count: Int) = Unit
 
-  @ReactMethod
-  fun startCapture(options: ReadableMap, promise: Promise) {
-    val source = try {
-      CaptureSource.fromWireName(options.getString("source") ?: "mic")
-    } catch (error: Throwable) {
-      reject(promise, error)
-      return
+  @Synchronized @ReactMethod fun startMic(promise: Promise) {
+    if (!foreground || currentActivity == null) { promise.reject("BACKGROUND", "请回到译言再开启麦克风"); return }
+    if (recorder != null) { promise.reject("BUSY", "麦克风已开启"); return }
+    if (audioManager.mode == AudioManager.MODE_IN_CALL || audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
+      promise.reject("CALL_ACTIVE", "通话期间无法开启翻译麦克风"); return
     }
-    val operationId = options.takeIf { it.hasKey("operationId") }?.getString("operationId")
-        ?: UUID.randomUUID().toString()
-
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
-        PackageManager.PERMISSION_GRANTED) {
-      promise.reject("E_RECORD_PERMISSION", "RECORD_AUDIO permission has not been granted")
-      return
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      promise.reject("PERMISSION", "请允许麦克风权限"); return
     }
-    if (source.needsSystem && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      promise.reject("E_SYSTEM_AUDIO_UNSUPPORTED", "System audio capture requires Android 10 or newer")
-      return
-    }
-
-    val consent = if (source.needsSystem) projectionConsent.also { projectionConsent = null } else null
-    if (source.needsSystem && consent == null) {
-      promise.reject("E_PROJECTION_REQUIRED", "Request fresh MediaProjection consent before starting")
-      return
-    }
-
+    var input: AudioRecord? = null
     try {
-      ContextCompat.startForegroundService(context, AudioCaptureService.startIntent(context, source))
-    } catch (error: Throwable) {
-      promise.reject("E_SERVICE_START", error.message, error)
-      return
-    }
-
-    withService(
-        onReady = { connected ->
-          connected.startCapture(CaptureRequest(operationId, source), consent) { result ->
-            result.fold(
-                onSuccess = { promise.resolve(startInfoToMap(it)) },
-                onFailure = { reject(promise, it) },
-            )
+      val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+      check(min > 0) { "设备不支持 16 kHz 麦克风录音" }
+      input = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, 6400))
+      check(input.state == AudioRecord.STATE_INITIALIZED) { "麦克风初始化失败" }
+      input.startRecording()
+      check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "麦克风正被其他应用占用" }
+      val active = input
+      recorder = active
+      val origin = SystemClock.elapsedRealtime()
+      if (Build.VERSION.SDK_INT >= 29) {
+        recordingCallback = object : AudioManager.AudioRecordingCallback() {
+          override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>) {
+            if (configs.any { it.clientAudioSessionId == active.audioSessionId && it.isClientSilenced }) interrupt("麦克风被系统或其他应用暂停，请回到译言后手动继续")
           }
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun stopCapture(promise: Promise) {
-    withService(
-        onReady = { connected ->
-          connected.stopCapture("user") { result ->
-            result.fold(
-                onSuccess = { promise.resolve(captureResultToMap(it)) },
-                onFailure = { reject(promise, it) },
-            )
-          }
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun getSnapshot(promise: Promise) {
-    withService(
-        onReady = { promise.resolve(snapshotToMap(it.snapshot())) },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun connectStream(url: String, promise: Promise) {
-    withService(
-        onReady = { connected ->
-          connected.connectStream(url) { result ->
-            result.fold(
-                onSuccess = { promise.resolve(null) },
-                onFailure = { reject(promise, it) },
-            )
-          }
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun disconnectStream(promise: Promise) {
-    withService(
-        onReady = {
-          it.disconnectStream()
-          promise.resolve(null)
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun retryBackfill(promise: Promise) {
-    withService(
-        onReady = { connected ->
-          connected.retryBackfill { result ->
-            result.fold(
-                onSuccess = { promise.resolve(null) },
-                onFailure = { reject(promise, it) },
-            )
-          }
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun sendControl(message: String) {
-    withService(
-        onReady = { connected ->
-          connected.sendControl(message)
-        },
-        onFailure = { android.util.Log.w("AudioCaptureModule", "sendControl: service not ready: ${it.message}") },
-    )
-  }
-
-  @ReactMethod
-  fun shareOutput(sessionId: String, sourceValue: String, kind: String, promise: Promise) {
-    val source = TrackSource.entries.firstOrNull { it.wireName == sourceValue }
-    if (source == null) {
-      promise.reject("E_FILE_SOURCE", "Unknown file source: $sourceValue")
-      return
-    }
-    withService(
-        onReady = { connected ->
-          val file = connected.findOutput(sessionId, source, kind)
-          if (file == null) {
-            promise.reject("E_FILE_MISSING", "The requested output file does not exist")
-            return@withService
-          }
-          try {
-            shareFile(file, kind)
-            promise.resolve(null)
-          } catch (error: Throwable) {
-            promise.reject("E_FILE_SHARE", error.message, error)
-          }
-        },
-        onFailure = { reject(promise, it) },
-    )
-  }
-
-  @ReactMethod
-  fun addListener(eventName: String) {
-    listenerCount += 1
-  }
-
-  @ReactMethod
-  fun removeListeners(count: Int) {
-    listenerCount = (listenerCount - count).coerceAtLeast(0)
-  }
-
-  override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
-    if (requestCode != PROJECTION_REQUEST_CODE) return
-    val promise = pendingProjectionPromise ?: return
-    pendingProjectionPromise = null
-
-    if (resultCode == Activity.RESULT_OK && data != null) {
-      projectionConsent = AudioCaptureService.ProjectionConsent(resultCode, Intent(data))
-      promise.resolve(true)
-    } else {
-      projectionConsent = null
-      promise.resolve(false)
-    }
-  }
-
-  override fun onNewIntent(intent: Intent?) = Unit
-
-  override fun onHostResume() = Unit
-
-  override fun onHostPause() = Unit
-
-  override fun onHostDestroy() {
-    pendingProjectionPromise?.reject("E_ACTIVITY_DESTROYED", "Activity was destroyed during MediaProjection consent")
-    pendingProjectionPromise = null
-    projectionConsent = null
-    unbindService()
-  }
-
-  override fun invalidate() {
-    pendingProjectionPromise?.reject("E_MODULE_INVALIDATED", "Audio capture module was invalidated")
-    pendingProjectionPromise = null
-    projectionConsent = null
-    context.removeActivityEventListener(this)
-    context.removeLifecycleEventListener(this)
-    unbindService()
-    super.invalidate()
-  }
-
-  override fun onCaptureState(
-      state: CaptureState,
-      snapshot: AudioCaptureService.ServiceSnapshot,
-  ) {
-    val event = snapshotToMap(snapshot).apply { putString("state", state.wireName) }
-    emit(EVENT_CAPTURE_STATE, event)
-  }
-
-  override fun onAudioLevels(mic: Float, system: Float) {
-    emit(EVENT_AUDIO_LEVELS, Arguments.createMap().apply {
-      putDouble("mic", mic.toDouble())
-      putDouble("system", system.toDouble())
-    })
-  }
-
-  override fun onStreamState(state: StreamState, message: String?) {
-    emit(EVENT_STREAM_STATE, Arguments.createMap().apply {
-      putString("state", state.wireName)
-      message?.let { putString("message", it) }
-    })
-  }
-
-  override fun onStreamStats(stats: StreamStats) {
-    emit(EVENT_STREAM_STATS, streamStatsToMap(stats))
-  }
-
-  override fun onNativeError(error: CaptureException) {
-    emit(EVENT_NATIVE_ERROR, errorToMap(error))
-  }
-
-  override fun onTranscription(text: String, isFinal: Boolean, source: String) {
-    android.util.Log.d("AudioCaptureModule", "发射转录事件: text=$text isFinal=$isFinal source=$source")
-    emit(EVENT_TRANSCRIPTION, Arguments.createMap().apply {
-      putString("text", text)
-      putBoolean("isFinal", isFinal)
-      putString("source", source)
-    })
-  }
-
-  override fun onLLMStart(questionText: String, mode: String, language: String, timestamp: Long) {
-    android.util.Log.d("AudioCaptureModule", "发射LLM start: mode=$mode lang=$language qText=${questionText.take(60)}")
-    emit(EVENT_LLM_START, Arguments.createMap().apply {
-      putString("question_text", questionText)
-      putString("mode", mode)
-      putString("language", language)
-      putDouble("timestamp", timestamp.toDouble())
-    })
-  }
-
-  override fun onLLMChunk(chunkIndex: Int, delta: String, timestamp: Long) {
-    emit(EVENT_LLM_CHUNK, Arguments.createMap().apply {
-      putInt("chunk_index", chunkIndex)
-      putString("delta", delta)
-      putDouble("timestamp", timestamp.toDouble())
-    })
-  }
-
-  override fun onLLMDone(fullAnswer: String, mode: String, timestamp: Long, error: String?) {
-    android.util.Log.d("AudioCaptureModule", "发射LLM done: mode=$mode len=${fullAnswer.length} error=$error")
-    emit(EVENT_LLM_DONE, Arguments.createMap().apply {
-      putString("full_answer", fullAnswer)
-      putString("mode", mode)
-      putDouble("timestamp", timestamp.toDouble())
-      if (error != null) putString("error", error)
-    })
-  }
-
-  private fun ensureServiceBound() {
-    if (serviceBound || bindingInProgress) return
-    bindingInProgress = true
-    val bound = context.bindService(
-        Intent(context, AudioCaptureService::class.java),
-        serviceConnection,
-        Context.BIND_AUTO_CREATE,
-    )
-    if (!bound) {
-      bindingInProgress = false
-      failPendingActions(CaptureException(
-          code = "E_SERVICE_BIND",
-          stage = "service",
-          message = "Unable to bind the audio capture service",
-      ))
-    }
-  }
-
-  private fun withService(
-      onReady: (AudioCaptureService) -> Unit,
-      onFailure: (Throwable) -> Unit,
-  ) {
-    val connected = service
-    if (connected != null) {
-      onReady(connected)
-      return
-    }
-    synchronized(pendingActions) {
-      pendingActions.addLast(PendingServiceAction(onReady, onFailure))
-    }
-    ensureServiceBound()
-  }
-
-  private fun drainPendingActions(connected: AudioCaptureService) {
-    val actions = synchronized(pendingActions) {
-      buildList {
-        while (pendingActions.isNotEmpty()) add(pendingActions.removeFirst())
-      }
-    }
-    actions.forEach { action -> runCatching { action.onReady(connected) }.onFailure(action.onFailure) }
-  }
-
-  private fun failPendingActions(error: Throwable) {
-    val actions = synchronized(pendingActions) {
-      buildList {
-        while (pendingActions.isNotEmpty()) add(pendingActions.removeFirst())
-      }
-    }
-    actions.forEach { it.onFailure(error) }
-  }
-
-  private fun unbindService() {
-    val connected = service
-    if (connected != null) connected.removeListener(this)
-    if (serviceBound || bindingInProgress) {
-      runCatching { context.unbindService(serviceConnection) }
-    }
-    service = null
-    serviceBound = false
-    bindingInProgress = false
-  }
-
-  private fun shareFile(file: File, kind: String) {
-    val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val mimeType = if (kind == "wav") "audio/wav" else "application/octet-stream"
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-      type = mimeType
-      putExtra(Intent.EXTRA_STREAM, uri)
-      clipData = android.content.ClipData.newRawUri(file.name, uri)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Share ${file.name}").apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    })
-  }
-
-  private fun emit(eventName: String, payload: WritableMap) {
-    if (!context.hasActiveReactInstance()) return
-    context
-        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-        .emit(eventName, payload)
-  }
-
-  private fun startInfoToMap(info: AudioCaptureService.StartInfo): WritableMap = Arguments.createMap().apply {
-    putString("operationId", info.operationId)
-    putString("sessionId", info.sessionId)
-    putString("source", info.source.wireName)
-    putString("startedAtUtc", info.startedAtUtc)
-    val formats = Arguments.createMap()
-    info.inputFormats.forEach { (source, format) -> formats.putMap(source.wireName, formatToMap(format)) }
-    putMap("inputFormats", formats)
-    putMap("outputFormat", formatToMap(PcmNormalizer.OUTPUT_FORMAT))
-  }
-
-  private fun snapshotToMap(snapshot: AudioCaptureService.ServiceSnapshot): WritableMap = Arguments.createMap().apply {
-    putString("captureState", snapshot.captureState.wireName)
-    putString("streamState", snapshot.streamState.wireName)
-    snapshot.operationId?.let { putString("operationId", it) }
-    snapshot.sessionId?.let { putString("sessionId", it) }
-    snapshot.source?.let { putString("source", it.wireName) }
-    snapshot.startedAtUtc?.let { putString("startedAtUtc", it) }
-    putMap("levels", Arguments.createMap().apply {
-      putDouble("mic", snapshot.micLevel.toDouble())
-      putDouble("system", snapshot.systemLevel.toDouble())
-    })
-    snapshot.lastResult?.let { putMap("lastResult", captureResultToMap(it)) }
-    putMap("streamStats", streamStatsToMap(snapshot.streamStats))
-    putBoolean("pendingBackfill", snapshot.pendingBackfill)
-  }
-
-  private fun captureResultToMap(result: CaptureResult): WritableMap = Arguments.createMap().apply {
-    putString("operationId", result.operationId)
-    putString("sessionId", result.sessionId)
-    putString("source", result.source.wireName)
-    putString("startedAtUtc", result.startedAtUtc)
-    putString("endedAtUtc", result.endedAtUtc)
-    putString("stopReason", result.stopReason)
-    val tracks: WritableArray = Arguments.createArray()
-    result.tracks.forEach { tracks.pushMap(trackResultToMap(it)) }
-    putArray("tracks", tracks)
-  }
-
-  private fun trackResultToMap(result: TrackFileResult): WritableMap = Arguments.createMap().apply {
-    putString("source", result.source.wireName)
-    putMap("inputFormat", formatToMap(result.inputFormat))
-    putMap("outputFormat", formatToMap(result.outputFormat))
-    putString("pcmPath", result.pcmFile.absolutePath)
-    putString("wavPath", result.wavFile.absolutePath)
-    putDouble("pcmBytes", result.pcmBytes.toDouble())
-    putDouble("durationMs", result.durationMs.toDouble())
-    putString("pcmSha256", result.pcmSha256)
-    putString("wavSha256", result.wavSha256)
-  }
-
-  @ReactMethod
-  fun storePreference(key: String, value: String, promise: Promise) {
-    try {
-      val prefs = reactApplicationContext.getSharedPreferences("ai_interview_prefs", Context.MODE_PRIVATE)
-      prefs.edit().putString(key, value).apply()
-      promise.resolve(null)
-    } catch (e: Exception) {
-      promise.reject("E_PREF", e.message, e)
-    }
-  }
-
-  @ReactMethod
-  fun getPreference(key: String, promise: Promise) {
-    try {
-      val prefs = reactApplicationContext.getSharedPreferences("ai_interview_prefs", Context.MODE_PRIVATE)
-      val value = prefs.getString(key, null)
-      promise.resolve(value)
-    } catch (e: Exception) {
-      promise.reject("E_PREF", e.message, e)
-    }
-  }
-
-  @ReactMethod
-  fun removePreference(key: String, promise: Promise) {
-    try {
-      val prefs = reactApplicationContext.getSharedPreferences("ai_interview_prefs", Context.MODE_PRIVATE)
-      prefs.edit().remove(key).apply()
-      promise.resolve(null)
-    } catch (e: Exception) {
-      promise.reject("E_PREF", e.message, e)
-    }
-  }
-
-  @ReactMethod
-  fun readFileBase64(fileUri: String, promise: Promise) {
-    try {
-      val path = fileUri.removePrefix("file://")
-      val bytes = java.io.File(path).readBytes()
-      promise.resolve(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
-    } catch (e: Exception) {
-      promise.reject("E_READ", e.message, e)
-    }
-  }
-
-  @ReactMethod
-  fun saveFile(fileName: String, base64Data: String, promise: Promise) {
-    try {
-      val bytes = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
-      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-        val mime = when {
-          fileName.endsWith(".pdf") -> "application/pdf"
-          fileName.endsWith(".docx") -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          else -> "application/octet-stream"
         }
-        val values = android.content.ContentValues().apply {
-          put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-          put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+        audioManager.registerAudioRecordingCallback(recordingCallback!!, Handler(Looper.getMainLooper()))
+      }
+      currentActivity?.runOnUiThread { currentActivity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+      worker = Thread({
+        val buffer = ByteArray(1280)
+        while (recorder === active) {
+          val count = active.read(buffer, 0, buffer.size)
+          if (count < 0) { if (recorder === active) interrupt("麦克风连接中断，请检查设备后重试"); break }
+          if (count > 0 && recorder === active) {
+            val bytes = buffer.copyOf(count - count % 2)
+            emit("MicFrame", Arguments.createMap().apply {
+              putString("pcm", Base64.encodeToString(bytes, Base64.NO_WRAP))
+              putDouble("offsetMs", (SystemClock.elapsedRealtime() - origin - bytes.size / 32).coerceAtLeast(0).toDouble())
+              putDouble("level", PcmNormalizer.calculateRms(bytes).toDouble())
+            })
+          }
         }
-        val uri = reactApplicationContext.contentResolver.insert(
-          android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
-        )
-        uri?.let {
-          reactApplicationContext.contentResolver.openOutputStream(it)?.use { out -> out.write(bytes) }
-          promise.resolve(uri.toString())
-        } ?: promise.reject("E_SAVE", "无法创建文件")
+      }, "yiyan-microphone").also { it.start() }
+      promise.resolve(null)
+    } catch (error: Exception) {
+      if (recorder != null) stopInternal() else runCatching { input?.release() }
+      promise.reject("MIC_FAILED", error.message, error)
+    }
+  }
+
+  @ReactMethod fun stopMic(promise: Promise) { stopInternal(); promise.resolve(null) }
+  @Synchronized private fun stopInternal() {
+    overlayEnabled = false
+    context.stopService(Intent(context, SubtitleService::class.java))
+    emit("OverlayChanged", Arguments.createMap().apply { putBoolean("enabled", false) })
+    val active = recorder
+    recorder = null
+    runCatching { active?.stop() }
+    val thread = worker
+    worker = null
+    if (thread !== Thread.currentThread()) thread?.join(500)
+    runCatching { active?.release() }
+    recordingCallback?.let { audioManager.unregisterAudioRecordingCallback(it) }
+    recordingCallback = null
+    currentActivity?.runOnUiThread { currentActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+  }
+  private fun interrupt(reason: String) {
+    if (recorder == null) return
+    stopInternal()
+    emit("MicInterrupted", Arguments.createMap().apply { putString("message", reason) })
+  }
+  override fun onHostResume() { foreground = true }
+  override fun onHostPause() { foreground = false; if (!overlayEnabled) interrupt("已离开译言，麦克风已关闭。返回后可手动继续") }
+  override fun onHostDestroy() { foreground = false; stopInternal() }
+  override fun invalidate() { stopInternal(); transport.shutdown(); SubtitleService.stopCapture = null; SubtitleService.serviceEnded = null; context.removeLifecycleEventListener(this); context.removeActivityEventListener(exportListener); exportPromise?.reject("CLOSED", "导出已取消"); exportPromise = null; exportText = null; super.invalidate() }
+  private fun emit(name: String, data: WritableMap) {
+    if (context.hasActiveReactInstance()) context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit(name, data)
+  }
+
+  @ReactMethod fun overlayAllowed(promise: Promise) { promise.resolve(android.provider.Settings.canDrawOverlays(context)) }
+  @ReactMethod fun requestOverlay(promise: Promise) {
+    try { currentActivity?.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))) ?: error("请返回译言后重试"); promise.resolve(null) }
+    catch (error: Exception) { promise.reject("OVERLAY", error.message, error) }
+  }
+  @ReactMethod fun setOverlay(enabled: Boolean, promise: Promise) {
+    try {
+      if (enabled) {
+        check(foreground && recorder != null) { "请在译言前台开始翻译后再开启悬浮字幕" }
+        check(android.provider.Settings.canDrawOverlays(context)) { "请允许悬浮窗权限" }
+        SubtitleService.stopCapture = { reason -> interrupt(reason) }
+        SubtitleService.serviceEnded = { if (overlayEnabled) interrupt("悬浮字幕服务已停止，麦克风已关闭") }
+        ContextCompat.startForegroundService(context, Intent(context, SubtitleService::class.java))
+        overlayEnabled = true
       } else {
-        val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-        val dest = java.io.File(downloadsDir, fileName)
-        dest.writeBytes(bytes)
-        promise.resolve("file://${dest.absolutePath}")
+        overlayEnabled = false; context.stopService(Intent(context, SubtitleService::class.java))
+        if (!foreground) interrupt("悬浮字幕已关闭，麦克风已暂停")
       }
-    } catch (e: Exception) {
-      promise.reject("E_SAVE", e.message, e)
+      promise.resolve(null)
+    } catch (error: Exception) { promise.reject("OVERLAY", error.message, error) }
+  }
+  @ReactMethod fun updateOverlay(source: String, target: String, size: Double, bilingual: Boolean) {
+    val handler = Handler(Looper.getMainLooper())
+    fun update(retries: Int) {
+      if (!overlayEnabled) return
+      val service = SubtitleService.instance
+      if (service != null) service.update(source, target, size.toFloat(), bilingual)
+      else if (retries > 0) handler.postDelayed({ update(retries - 1) }, 100)
     }
+    handler.post { update(10) }
   }
 
-  private fun formatToMap(format: AudioFormatSpec): WritableMap = Arguments.createMap().apply {
-    putInt("sampleRate", format.sampleRate)
-    putInt("channelCount", format.channelCount)
-    putInt("bitsPerSample", format.bitsPerSample)
+  private val prefs get() = context.getSharedPreferences("yiyan_preferences", Context.MODE_PRIVATE)
+  @ReactMethod fun storePreference(key: String, value: String, promise: Promise) {
+    if (prefs.edit().putString(key, value).commit()) promise.resolve(null) else promise.reject("STORAGE", "无法保存设置")
   }
-
-  private fun streamStatsToMap(stats: StreamStats): WritableMap = Arguments.createMap().apply {
-    putDouble("queuedBytes", stats.queuedBytes.toDouble())
-    putDouble("transportBytes", stats.transportBytes.toDouble())
-    putDouble("acknowledgedBytes", stats.acknowledgedBytes.toDouble())
-    putDouble("realtimeFrames", stats.realtimeFrames.toDouble())
-    putDouble("droppedFrames", stats.droppedFrames.toDouble())
-    putDouble("backfillBytes", stats.backfillBytes.toDouble())
+  @ReactMethod fun getPreference(key: String, promise: Promise) { promise.resolve(prefs.getString(key, null)) }
+  @ReactMethod fun removePreference(key: String, promise: Promise) {
+    if (prefs.edit().remove(key).commit()) promise.resolve(null) else promise.reject("STORAGE", "无法清除设置")
   }
-
-  private fun errorToMap(error: CaptureException): WritableMap = Arguments.createMap().apply {
-    putString("code", error.code)
-    putString("stage", error.stage)
-    error.source?.let { putString("source", it.wireName) }
-    putBoolean("recoverable", error.recoverable)
-    putString("message", error.message)
+  @ReactMethod fun copyText(text: String, promise: Promise) {
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("译言", text)); promise.resolve(null)
   }
-
-  private fun reject(promise: Promise, error: Throwable) {
-    if (error is CaptureException) {
-      promise.reject(error.code, error.message, error)
-    } else {
-      promise.reject("E_AUDIO_CAPTURE", error.message, error)
-    }
+  @ReactMethod fun readText(uri: String, promise: Promise) {
+    try {
+      val file = File(android.net.Uri.parse(uri).path ?: "")
+      check(file.canonicalPath.startsWith(context.cacheDir.canonicalPath + File.separator)) { "文件不可访问" }
+      check(file.length() <= 128 * 1024) { "字幕文件过大，请在桌面端处理" }
+      promise.resolve(file.readText(Charsets.UTF_8).removePrefix("\uFEFF"))
+    } catch (error: Exception) { promise.reject("READ", error.message, error) }
   }
-
-  companion object {
-    const val NAME = "AudioCapture"
-    const val EVENT_CAPTURE_STATE = "AudioCaptureState"
-    const val EVENT_AUDIO_LEVELS = "AudioCaptureLevels"
-    const val EVENT_STREAM_STATE = "AudioStreamState"
-    const val EVENT_STREAM_STATS = "AudioStreamStats"
-    const val EVENT_NATIVE_ERROR = "AudioCaptureError"
-    const val EVENT_TRANSCRIPTION = "AudioTranscription"
-    const val EVENT_LLM_START = "AudioLLMStart"
-    const val EVENT_LLM_CHUNK = "AudioLLMChunk"
-    const val EVENT_LLM_DONE = "AudioLLMDone"
-    private const val PROJECTION_REQUEST_CODE = 9201
+  @ReactMethod fun discardFile(uri: String, promise: Promise) {
+    val file = File(android.net.Uri.parse(uri).path ?: "")
+    if (file.canonicalPath.startsWith(File(context.cacheDir, "imports").canonicalPath + File.separator)) file.delete()
+    promise.resolve(null)
+  }
+  @ReactMethod fun shareTextFile(name: String, text: String, promise: Promise) {
+    try {
+      val folder = File(context.cacheDir, "exports").apply { mkdirs() }
+      folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000 }?.forEach { it.delete() }
+      val file = File(folder, name.replace('\n', ' ').replace('\r', ' ').replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(120).ifBlank { "译言.txt" })
+      file.writeText(text)
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"; putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri(file.name, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      currentActivity?.startActivity(Intent.createChooser(intent, "保存或分享")) ?: error("请回到译言后重试")
+      promise.resolve(null)
+    } catch (error: Exception) { promise.reject("SHARE", error.message, error) }
   }
 }

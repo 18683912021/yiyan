@@ -2,82 +2,53 @@
  * Preload script —— contextBridge 暴露 IPC API 给渲染进程
  */
 import { contextBridge, ipcRenderer } from 'electron';
+import type { CaptureCommand, CaptureFailure, CaptureFrame, CaptureReady, SubtitlePreferences, TranslationSnapshot, TranslationStartOptions } from './translation/contracts.js';
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  // 音频控制（采集 + WS 推流都在主进程，渲染进程只发控制与麦克风帧）
-  audio: {
-    startCapture: (opts: unknown) => ipcRenderer.invoke('audio:start-capture', opts),
-    stopCapture: () => ipcRenderer.invoke('audio:stop-capture'),
-    getSnapshot: () => ipcRenderer.invoke('audio:get-snapshot'),
-    sendControl: (msg: unknown) => ipcRenderer.invoke('audio:send-control', msg),
-    sendMicFrame: (frame: Uint8Array) => ipcRenderer.send('audio:mic-frame', frame),
-    sendSystemFrame: (frame: Uint8Array) => ipcRenderer.send('audio:system-frame', frame),
-    onState: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:state', listener);
-      return () => ipcRenderer.removeListener('audio:state', listener);
+  clipboard: { writeText: (text: string) => ipcRenderer.invoke('clipboard:write', text) },
+  translation: {
+    start: (options: TranslationStartOptions) => ipcRenderer.invoke('translation:start', options),
+    cancelStart: () => ipcRenderer.invoke('translation:cancel-start'),
+    pause: () => ipcRenderer.invoke('translation:pause'),
+    refreshAuth: (token: string) => ipcRenderer.invoke('translation:refresh-auth', token),
+    resume: () => ipcRenderer.invoke('translation:resume'),
+    stop: () => ipcRenderer.invoke('translation:stop'),
+    logout: (options?: { discardUnsaved?: boolean }) => ipcRenderer.invoke('translation:logout', options),
+    getSnapshot: () => ipcRenderer.invoke('translation:get-snapshot'),
+    onSnapshot: (callback: (snapshot: TranslationSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: TranslationSnapshot) => callback(snapshot);
+      ipcRenderer.on('translation:snapshot', listener);
+      return () => ipcRenderer.removeListener('translation:snapshot', listener);
     },
-    onTranscription: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:transcription', listener);
-      return () => ipcRenderer.removeListener('audio:transcription', listener);
+    onCaptureCommand: (callback: (command: CaptureCommand) => void) => {
+      const listener = (_event: unknown, command: CaptureCommand) => callback(command);
+      ipcRenderer.on('translation:capture-command', listener);
+      return () => ipcRenderer.removeListener('translation:capture-command', listener);
     },
-    onLLMStart: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:llm-start', listener);
-      return () => ipcRenderer.removeListener('audio:llm-start', listener);
-    },
-    onLLMChunk: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:llm-chunk', listener);
-      return () => ipcRenderer.removeListener('audio:llm-chunk', listener);
-    },
-    onLLMDone: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:llm-done', listener);
-      return () => ipcRenderer.removeListener('audio:llm-done', listener);
-    },
-    onStreamState: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:stream-state', listener);
-      return () => ipcRenderer.removeListener('audio:stream-state', listener);
-    },
-    onLevels: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:levels', listener);
-      return () => ipcRenderer.removeListener('audio:levels', listener);
-    },
-    onError: (cb: (data: unknown) => void) => {
-      const listener = (_: unknown, data: unknown) => cb(data);
-      ipcRenderer.on('audio:error', listener);
-      return () => ipcRenderer.removeListener('audio:error', listener);
-    },
+    captureReady: (result: CaptureReady) => ipcRenderer.invoke('translation:capture-ready', result),
+    captureHostReady: () => ipcRenderer.invoke('translation:capture-host-ready'),
+    getCaptureCapabilities: () => ipcRenderer.invoke('translation:capture-capabilities'),
+    captureFailed: (failure: CaptureFailure) => ipcRenderer.invoke('translation:capture-failed', failure),
+    sendFrame: (frame: CaptureFrame) => ipcRenderer.send('translation:frame', frame),
   },
-
-  // 文件转换
+  // Native save dialog for text and subtitle exports.
   fileConvert: {
-    getLibreOfficeStatus: () => ipcRenderer.invoke('file:libreoffice-status'),
-    downloadLibreOffice: (resume?: boolean) => ipcRenderer.invoke('file:download-libreoffice', resume ?? false),
-    pauseDownload: () => ipcRenderer.invoke('file:pause-download'),
-    checkPartialDownload: () => ipcRenderer.invoke('file:check-partial-download'),
-    cleanupDownload: () => ipcRenderer.invoke('file:cleanup-download'),
-    openDownloadPage: () => ipcRenderer.invoke('file:open-download-page'),
-    installFromLocal: (localPath: string) => ipcRenderer.invoke('file:install-local', localPath),
-    onDownloadProgress: (cb: (data: { progress: number; stage: string; error?: string }) => void) => {
-      const listener = (_: unknown, data: any) => cb(data);
-      ipcRenderer.on('file:download-progress', listener);
-      return () => ipcRenderer.removeListener('file:download-progress', listener);
-    },
-    writeTemp: (data: Uint8Array, suffix: string) => ipcRenderer.invoke('file:write-temp', data, suffix),
-    readBase64: (filePath: string) => ipcRenderer.invoke('file:read-base64', filePath),
-    convert: (inputPath: string, format: string) => ipcRenderer.invoke('file:convert', inputPath, format),
-    pickFile: (extensions?: string[]) => ipcRenderer.invoke('file:pick', extensions),
-    saveOutput: (sourcePath: string) => ipcRenderer.invoke('file:save-output', sourcePath),
     saveFile: (data: Uint8Array, defaultName: string) => ipcRenderer.invoke('file:save', data, defaultName),
   },
 
   // 窗口管理
   window: {
+    quit: () => ipcRenderer.invoke('window:quit'),
+    runInBackground: () => ipcRenderer.invoke('window:run-in-background'),
+    captureScreens: () => ipcRenderer.invoke('window:capture-screens'),
+    openQuick: () => ipcRenderer.invoke('window:open-quick'),
+    getSubtitlePreferences: () => ipcRenderer.invoke('subtitle:get-preferences'),
+    updateSubtitlePreferences: (preferences: Partial<SubtitlePreferences>) => ipcRenderer.invoke('subtitle:update-preferences', preferences),
+    onSubtitlePreferences: (callback: (preferences: SubtitlePreferences) => void) => {
+      const listener = (_event: unknown, preferences: SubtitlePreferences) => callback(preferences);
+      ipcRenderer.on('subtitle:preferences', listener);
+      return () => ipcRenderer.removeListener('subtitle:preferences', listener);
+    },
     openOverlay: () => ipcRenderer.invoke('window:open-overlay'),
     closeOverlay: () => ipcRenderer.invoke('window:close-overlay'),
     toggleOverlay: () => ipcRenderer.invoke('window:toggle-overlay'),

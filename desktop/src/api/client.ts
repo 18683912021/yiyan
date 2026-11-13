@@ -1,104 +1,95 @@
-/**
- * API 请求基础层 —— 统一超时、错误处理、JSON 解析。
- *
- * 从 RN 项目零改动迁移。所有 API 模块通过此 client 发请求。
- */
+/** Shared HTTP boundary: bounded requests, explicit response contracts and non-destructive auth expiry. */
 import { API_BASE } from '../config';
 import { getToken } from '../utils/token';
-
+export const AUTHENTICATION_REQUIRED_EVENT = 'api:authentication-required';
 const DEFAULT_TIMEOUT_MS = 15_000;
-
+export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal; }
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public detail: string,
-  ) {
-    super(detail);
-    this.name = 'ApiError';
-  }
+  constructor(public status: number, public detail: string, public code = 'HTTP_ERROR') { super(detail); this.name = 'ApiError'; }
 }
-
-async function _headers(withAuth: boolean, extra: Record<string, string> = {}): Promise<Record<string, string> | undefined> {
-  const h: Record<string, string> = { ...extra };
-  if (withAuth) {
-    const token = await getToken();
-    if (token) { h['Authorization'] = `Bearer ${token}`; }
-  }
-  return Object.keys(h).length > 0 ? h : undefined;
+function object(value: unknown): Record<string, unknown> | null { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null; }
+export function responseError(status: number, payload: unknown): ApiError {
+  const root = object(payload); const detail = root?.detail; const structured = object(detail) || object(root?.error);
+  let message: string | undefined;
+  if (typeof detail === 'string') message = detail;
+  else if (Array.isArray(detail)) message = detail.map(item => { const error = object(item); return typeof error?.msg === 'string' ? error.msg : '参数格式不正确'; }).join('；');
+  else if (typeof structured?.message === 'string') message = structured.message;
+  else if (typeof root?.message === 'string') message = root.message;
+  const code = typeof structured?.code === 'string' ? structured.code : typeof root?.code === 'string' ? root.code : status === 401 ? 'AUTHENTICATION_REQUIRED' : 'HTTP_ERROR';
+  return new ApiError(status, message || (status === 401 ? '登录已过期，请重新登录' : `请求失败（HTTP ${status}）`), code);
 }
-
-async function request<T = any>(
-  method: string,
-  path: string,
-  body?: Record<string, unknown>,
-  timeoutMs: number = DEFAULT_TIMEOUT_MS,
-  withAuth: boolean = false,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+async function perform<T>(method: string, path: string, body: BodyInit | undefined, jsonBody: boolean, withAuth: boolean, options: RequestOptions, read: (response: Response) => Promise<T>): Promise<T> {
+  const controller = new AbortController(); let timedOut = false;
+  const callerAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', callerAbort, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
-      method,
-      headers: body
-        ? { ...(await _headers(withAuth)), 'Content-Type': 'application/json' }
-        : await _headers(withAuth),
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-
-    const data = await res.json().catch(() => ({}));
-
-    if (!res.ok) {
-      let detail = data.detail || `请求失败 (${res.status})`;
-      if (Array.isArray(detail)) {
-        detail = detail.map((e: any) => e.msg || JSON.stringify(e)).join('；');
-      }
-      throw new ApiError(res.status, detail);
+    const headers: Record<string, string> = {};
+    if (jsonBody) headers['Content-Type'] = 'application/json';
+    const token = withAuth ? await getToken() : null;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    const response = await fetch(`${API_BASE}${path}`, { method, body, headers, signal: controller.signal });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      // A response sent under a previous account must not expire the newly logged-in account.
+      if (response.status === 401 && withAuth && token && typeof window !== 'undefined' && await getToken() === token) window.dispatchEvent(new CustomEvent(AUTHENTICATION_REQUIRED_EVENT, { detail: { path: path.split('?')[0] } }));
+      throw responseError(response.status, payload);
     }
-
-    return data as T;
-  } catch (err: unknown) {
-    if (err instanceof ApiError) { throw err; }
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new ApiError(0, '请求超时，请检查网络');
-    }
-    throw new ApiError(0, '网络错误，请检查网络连接');
-  } finally {
-    clearTimeout(timer);
-  }
+    return await read(response);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (options.signal?.aborted) throw new ApiError(0, '请求已取消', 'REQUEST_CANCELLED');
+    if (timedOut) throw new ApiError(0, '请求超时，请重试或检查服务连接', 'REQUEST_TIMEOUT');
+    if (error instanceof Error && error.name === 'AbortError') throw new ApiError(0, '请求已取消', 'REQUEST_CANCELLED');
+    throw new ApiError(0, '无法连接服务，请检查后端地址及网络', 'NETWORK_ERROR');
+  } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', callerAbort); }
 }
-
+async function readJson<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T;
+  try { return await response.json() as T; }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; throw new ApiError(response.status, '服务返回了无效数据，请检查后端地址或服务状态', 'INVALID_RESPONSE'); }
+}
+function request<T>(method: string, path: string, body: Record<string, unknown> | undefined, withAuth: boolean, options: RequestOptions = {}) {
+  return perform<T>(method, path, body === undefined ? undefined : JSON.stringify(body), body !== undefined, withAuth, options, readJson<T>);
+}
 export const api = {
-  get: <T = any>(path: string, withAuth = false) => request<T>('GET', path, undefined, DEFAULT_TIMEOUT_MS, withAuth),
-  post: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false) =>
-    request<T>('POST', path, body, DEFAULT_TIMEOUT_MS, withAuth),
-  put: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false) =>
-    request<T>('PUT', path, body, DEFAULT_TIMEOUT_MS, withAuth),
-  del: <T = any>(path: string, withAuth = false) =>
-    request<T>('DELETE', path, undefined, DEFAULT_TIMEOUT_MS, withAuth),
-  upload: <T = any>(path: string, formData: FormData) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    return getToken().then(token => {
-      const headers: Record<string, string> = {};
-      if (token) { headers['Authorization'] = `Bearer ${token}`; }
-      return fetch(`${API_BASE}${path}`, {
-        method: 'POST',
-        body: formData,
-        headers,
-        signal: controller.signal,
-      });
-    }).then(async res => {
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        let detail = data.detail || '上传失败';
-        if (Array.isArray(detail)) {
-          detail = detail.map((e: any) => e.msg || JSON.stringify(e)).join('；');
+  stream: (path: string, body: Record<string, unknown>, onEvent: (event: Record<string, unknown>) => void, signal: AbortSignal) =>
+    perform<void>('POST', path, JSON.stringify(body), true, true, { signal, timeoutMs: body.subtitle_format ? 610_000 : 190_000 }, async response => {
+      if (!response.headers.get('content-type')?.includes('text/event-stream') || !response.body) throw new ApiError(200, '服务未返回有效的翻译数据', 'INVALID_RESPONSE');
+      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let finished = false;
+      try {
+        while (true) {
+          const { value, done } = await reader.read(); buffer += decoder.decode(value, { stream: !done });
+          if (buffer.length > 2_000_000) throw new ApiError(200, '翻译数据过大，请缩短文本后重试', 'INVALID_STREAM');
+          let boundary: RegExpExecArray | null;
+          while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+            const packet = buffer.slice(0, boundary.index); buffer = buffer.slice(boundary.index + boundary[0].length);
+            const data = packet.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
+            if (!data) continue;
+            let event: Record<string, unknown>;
+            try { const parsed = object(JSON.parse(data)); if (!parsed || typeof parsed.type !== 'string') throw new Error(); event = parsed; }
+            catch { throw new ApiError(200, '翻译数据格式异常，请重试', 'INVALID_STREAM'); }
+            if (event.type === 'error') throw new ApiError(200, String(event.message), String(event.code));
+            if (event.type === 'done') finished = true;
+            onEvent(event);
+          }
+          if (done) break;
         }
-        throw new ApiError(res.status, detail);
-      }
-      return data as T;
-    }).finally(() => clearTimeout(timer));
-  },
+        if (!finished) throw new ApiError(200, '连接提前结束，当前结果尚未完整保存', 'TRANSLATION_INCOMPLETE');
+      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    }),
+  get: <T = any>(path: string, withAuth = false, options: RequestOptions = {}) => request<T>('GET', path, undefined, withAuth, options),
+  post: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false, options: RequestOptions = {}) => request<T>('POST', path, body, withAuth, options),
+  put: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false, options: RequestOptions = {}) => request<T>('PUT', path, body, withAuth, options),
+  patch: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false, options: RequestOptions = {}) => request<T>('PATCH', path, body, withAuth, options),
+  del: <T = any>(path: string, withAuth = false, options: RequestOptions = {}) => request<T>('DELETE', path, undefined, withAuth, options),
+  upload: <T = any>(path: string, body: FormData, options: RequestOptions = {}) => perform<T>('POST', path, body, false, true, { timeoutMs: 30_000, ...options }, readJson<T>),
+  bytes: (path: string, withAuth = true, options: RequestOptions = {}) => perform<Uint8Array>('GET', path, undefined, false, withAuth, options, async response => {
+    const type = response.headers.get('content-type') || '';
+    if (/text\/html|application\/json/i.test(type)) throw new ApiError(response.status, '服务没有返回可下载的文件，请稍后重试', 'INVALID_DOWNLOAD');
+    return new Uint8Array(await response.arrayBuffer());
+  }),
 };

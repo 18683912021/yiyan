@@ -6,6 +6,9 @@
  * 手动编译必须带 Electron 目标，否则拿系统 Node 头文件编译、任何 Electron 都加载不了：
  *   cd electron/audio/native && npx node-gyp rebuild --target=<electron 版本> --dist-url=https://electronjs.org/headers
  */
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <napi.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -16,6 +19,7 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <algorithm>
 
 #pragma comment(lib, "ole32.lib")
 
@@ -106,7 +110,7 @@ WasapiLoopback::WasapiLoopback(const Napi::CallbackInfo& info) : Napi::ObjectWra
     Napi::Error::New(env, "CoInitializeEx failed").ThrowAsJavaScriptException();
     return;
   }
-  _comInitialized = (hr == S_OK); // RPC_E_CHANGED_MODE 时 COM 归 Chromium 管，不得 Uninitialize
+  _comInitialized = SUCCEEDED(hr); // RPC_E_CHANGED_MODE 时 COM 归 Chromium 管，不得 Uninitialize
 
   // 创建设备枚举器
   hr = CoCreateInstance(
@@ -155,6 +159,11 @@ Napi::Value WasapiLoopback::Start(const Napi::CallbackInfo& info) {
   }
 
   HRESULT hr;
+
+  if (!_client || !_waveFormat) {
+    Napi::Error::New(env, "Audio device is unavailable; prepare a new capture before starting").ThrowAsJavaScriptException();
+    return Napi::Boolean::New(env, false);
+  }
 
   // 初始化音频客户端（Loopback 模式，共享）
   hr = _client->Initialize(
@@ -236,19 +245,32 @@ void WasapiLoopback::CaptureLoop() {
     if (FAILED(hr)) continue;
 
     while (packetLength > 0) {
-      hr = _captureClient->GetBuffer(&data, &framesAvailable, &flags, nullptr, nullptr);
+      UINT64 capturePosition = 0;
+      UINT64 captureQpc100ns = 0;
+      hr = _captureClient->GetBuffer(&data, &framesAvailable, &flags, &capturePosition, &captureQpc100ns);
       if (FAILED(hr)) break;
+      if (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) captureQpc100ns = 0;
 
-      if (framesAvailable > 0 && !(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
+      if (framesAvailable > 0) {
         UINT32 bytesToCopy = framesAvailable * _waveFormat->nBlockAlign;
 
         // 先在本线程拷贝数据：NonBlockingCall 异步执行，data 指向的 WASAPI
         // 缓冲在 ReleaseBuffer 后即失效，不能直接传指针
-        std::vector<uint8_t> pcm(data, data + bytesToCopy);
+        // A SILENT packet may have a null data pointer. Keep its duration instead
+        // of compressing silence out of the subtitle timeline.
+        std::vector<uint8_t> pcm(bytesToCopy, 0);
+        if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && data) {
+          std::copy(data, data + bytesToCopy, pcm.begin());
+        }
 
-        auto callback = [pcm = std::move(pcm)](Napi::Env env, Napi::Function jsCallback) {
+        auto callback = [pcm = std::move(pcm), captureQpc100ns](Napi::Env env, Napi::Function jsCallback) {
           Napi::Buffer<uint8_t> buf = Napi::Buffer<uint8_t>::Copy(env, pcm.data(), pcm.size());
-          jsCallback.Call({ env.Null(), buf });
+          LARGE_INTEGER now, frequency;
+          QueryPerformanceCounter(&now);
+          QueryPerformanceFrequency(&frequency);
+          const double nowMs = static_cast<double>(now.QuadPart) * 1000.0 / frequency.QuadPart;
+          const double ageMs = captureQpc100ns ? std::max(0.0, nowMs - captureQpc100ns / 10000.0) : 0.0;
+          jsCallback.Call({ env.Null(), buf, Napi::Number::New(env, ageMs) });
         };
 
         // NonBlockingCall：不阻塞采集线程等待 JS，Stop() 才能安全 join；

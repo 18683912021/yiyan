@@ -1,11 +1,14 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { readFileSync } from 'node:fs';
 
-const API_HOST = process.env.VITE_API_HOST || '47.108.205.102';
-
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const target = env.VITE_API_BASE_URL || `http://${env.VITE_API_HOST || '127.0.0.1'}:8010`;
+  return {
   plugins: [react()],
+  define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')).version) },
   root: '.',
   base: './',
   build: {
@@ -22,14 +25,26 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: `http://${API_HOST}:8010`,
+        target,
         changeOrigin: true,
+        ws: true,
+        configure(proxy) {
+          proxy.on('error', (_error, _request, response) => {
+            if (!response || !('writeHead' in response) || response.headersSent || response.writableEnded) return;
+            response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+            response.end(JSON.stringify({ detail: {
+              code: 'BACKEND_UNREACHABLE',
+              message: '无法连接翻译后端。请先启动 backend 服务（本地默认端口 8010），再重新检测或重试；自定义服务请检查 VITE_API_BASE_URL。',
+            } }));
+          });
+        },
       },
       '/api/ws': {
-        target: `ws://${API_HOST}:8010`,
+        target: target.replace(/^http/, 'ws'),
         ws: true,
         changeOrigin: true,
       },
     },
   },
+  };
 });

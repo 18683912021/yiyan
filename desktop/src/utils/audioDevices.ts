@@ -1,8 +1,8 @@
 /**
  * 音频输入设备枚举 —— macOS「系统音频=虚拟声卡」方案的支撑工具
  *
- * macOS 没有系统输出监听 API（Chromium/Electron 不支持 getDisplayMedia 音频），
- * 行业标准做法是把系统输出路由到虚拟声卡（BlackHole 等），App 再采集该「输入设备」。
+ * 虚拟声卡将系统输出路由为输入设备，是本应用在旧版 macOS 上的系统音频路径；
+ * 新版 macOS 还可使用 Electron 系统共享选择器，具体能力由主进程检查。
  * enumerateDevices 在未获麦克风权限时 label 为空——此时 deviceId 仍可用，只是不可读。
  */
 

@@ -1,58 +1,37 @@
-// ── 测试环境地址（改 ACTIVE_HOST 即可切换） ──
-const TEST_HOSTS = {
-  home:     '192.168.1.200',  // 家里 WiFi（静态 IP）
-  company:  '192.168.7.149',  // 公司 WiFi
-  local:    'localhost',      // 本机
-  android:  '10.0.2.2',      // Android 模拟器
-  server:   'interview.iyouzi.cc', // 生产服务器（nginx 反代 80/443，DNS 需已解析）
-} as const;
-
-/** 联调时在这里选一个环境 */
-const ACTIVE_HOST: string = TEST_HOSTS.server;
-
-/** 域名反代环境走 HTTPS/WSS（server 公网部署）；局域网/本机联调保持明文。
- *  部署后 8010 仅监听 127.0.0.1，公网必须经 nginx 站点访问。 */
-const SECURE_HOSTS: ReadonlySet<string> = new Set([TEST_HOSTS.server]);
-const secure = SECURE_HOSTS.has(ACTIVE_HOST);
-
-export const STREAM_URL: string = `${secure ? 'wss' : 'ws'}://${ACTIVE_HOST}/api/ws/audio/stream`;
-
-/** REST API 基础地址，简历上传等 HTTP 接口使用。 */
-export const API_BASE: string = `${secure ? 'https' : 'http'}://${ACTIVE_HOST}`;
-
-// ── 共享设置（跨 Tab 读写） ──
-export type AppLanguage = 'zh' | 'en';
-
-let _language: AppLanguage = 'zh';
-const _listeners: Array<(lang: AppLanguage) => void> = [];
-
-export function getLanguage(): AppLanguage {
-  return _language;
+import {native} from './native/mobile';
+// A physical Android device uses adb reverse tcp:8010 tcp:8010 during local development.
+export let API_BASE = 'http://127.0.0.1:8010';
+export let STREAM_URL = 'ws://127.0.0.1:8010/api/ws/translation/stream';
+export function validateServer(value: string): string {
+  const match = /^(https?):\/\/([a-z0-9.-]+)(?::([0-9]{1,5}))?\/?$/i.exec(
+    value.trim(),
+  );
+  if (!match || (match[3] && (+match[3] < 1 || +match[3] > 65535)))
+    throw new Error('请输入完整的服务地址，例如 https://translate.example.com');
+  const host = match[2]!.toLowerCase();
+  const local =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '10.0.2.2' ||
+    /^192\.168\.\d+\.\d+$/.test(host) ||
+    /^10\.\d+\.\d+\.\d+$/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host);
+  if (match[1]!.toLowerCase() === 'http' && !local)
+    throw new Error('公网服务请使用 HTTPS');
+  return `${match[1]!.toLowerCase()}://${host}${
+    match[3] ? ':' + match[3] : ''
+  }`;
 }
-
-export function setLanguage(lang: AppLanguage): void {
-  if (_language === lang) { return; }
-  _language = lang;
-  _listeners.forEach(fn => fn(lang));
+function apply(value: string) {
+  API_BASE = validateServer(value);
+  STREAM_URL = API_BASE.replace(/^http/, 'ws') + '/api/ws/translation/stream';
 }
-
-export function onLanguageChange(fn: (lang: AppLanguage) => void): () => void {
-  _listeners.push(fn);
-  return () => {
-    const idx = _listeners.indexOf(fn);
-    if (idx !== -1) { _listeners.splice(idx, 1); }
-  };
+export async function loadServer() {
+  const saved = await native.get('server');
+  if (saved) apply(saved);
 }
-
-// ── 编程语言赛道 ──
-export type ProgLang = 'JavaScript' | 'Java' | 'Python' | 'C#' | 'C++' | 'Go';
-
-let _progLang: ProgLang = 'JavaScript';
-
-export function getProgLang(): ProgLang {
-  return _progLang;
-}
-
-export function setProgLang(lang: ProgLang): void {
-  _progLang = lang;
+export async function saveServer(value: string) {
+  const next = validateServer(value);
+  await native.set('server', next);
+  apply(next);
 }

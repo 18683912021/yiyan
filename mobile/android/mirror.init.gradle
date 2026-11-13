@@ -1,0 +1,64 @@
+// 临时 init 脚本：把远程仓库重定向到国内镜像（不修改工程文件）
+// 关键：主 settings 的 pluginManagement.repositories 为空时，Gradle 会隐式使用
+// gradlePluginPortal()，无法通过重定向拦截 —— 因此必须显式注入镜像仓库。
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def MIRROR_PLUGIN = 'https://maven.aliyun.com/repository/gradle-plugin'
+def MIRROR_CENTRAL = 'https://maven.aliyun.com/repository/public'
+def MIRROR_GOOGLE = 'https://maven.aliyun.com/repository/google'
+
+def REDIRECTS = [
+    'repo.maven.apache.org': MIRROR_CENTRAL,
+    'repo1.maven.org'      : MIRROR_CENTRAL,
+    'plugins.gradle.org'   : MIRROR_PLUGIN,
+    'dl.google.com'        : MIRROR_GOOGLE,
+]
+
+def redirect = { repos ->
+    repos.withType(MavenArtifactRepository).configureEach { r ->
+        try {
+            def u = r.url.toString()
+            REDIRECTS.each { from, to ->
+                if (u.contains(from)) {
+                    r.url = new URI(to)
+                    println "[mirror-init] redirect ${from} -> ${to}"
+                }
+            }
+        } catch (Throwable t) {
+            println "[mirror-init] skip: ${t}"
+        }
+    }
+}
+
+def injectMirrors = { repos ->
+    // 先尝试注入，保证镜像仓库排在声明仓库之前被尝试
+    repos.maven { name = 'aliyunPluginMirror'; url = MIRROR_PLUGIN }
+    repos.maven { name = 'aliyunCentralMirror'; url = MIRROR_CENTRAL }
+    repos.maven { name = 'aliyunGoogleMirror'; url = MIRROR_GOOGLE }
+    println "[mirror-init] injected mirrors into ${repos.size()} repos"
+}
+
+// beforeSettings: 在 settings 脚本执行前注入，避免隐式 gradlePluginPortal()
+gradle.beforeSettings { s ->
+    try {
+        injectMirrors(s.pluginManagement.repositories)
+        injectMirrors(s.buildscript.repositories)
+    } catch (Throwable t) { println "[mirror-init] beforeSettings err: ${t}" }
+    redirect(s.pluginManagement.repositories)
+    redirect(s.buildscript.repositories)
+}
+
+settingsEvaluated { s ->
+    redirect(s.pluginManagement.repositories)
+    redirect(s.buildscript.repositories)
+}
+
+def handleProject = { p ->
+    try {
+        redirect(p.buildscript.repositories)
+        redirect(p.repositories)
+    } catch (Throwable t) { println "[mirror-init] project err: ${t}" }
+}
+
+gradle.beforeProject { p -> handleProject(p) }
+gradle.afterProject { p -> handleProject(p) }

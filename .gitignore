@@ -7,3 +7,6 @@ Thumbs.db
 # 密钥文件（严禁提交）
 .env
 .env.*
+
+# Locally delivered installers (regenerate from source)
+/installers/

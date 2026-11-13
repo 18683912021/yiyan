@@ -11,7 +11,16 @@ from sqlalchemy.orm import DeclarativeBase
 
 LOCAL_DEV = os.getenv("LOCAL_DEV", "").lower() in ("1", "true", "yes")
 
-if LOCAL_DEV:
+_explicit_url = os.getenv("DATABASE_URL")
+if _explicit_url:
+    DATABASE_URL = _explicit_url
+    if DATABASE_URL.startswith("sqlite"):
+        from sqlalchemy.engine import make_url
+        _configured_path = make_url(DATABASE_URL).database
+        if _configured_path and _configured_path != ":memory:":
+            Path(_configured_path).parent.mkdir(parents=True, exist_ok=True)
+    _engine_kw = dict(echo=False)
+elif LOCAL_DEV:
     _db_path = Path(__file__).resolve().parents[1] / "data" / "dev.db"
     _db_path.parent.mkdir(parents=True, exist_ok=True)
     DATABASE_URL = f"sqlite+aiosqlite:///{_db_path}"
@@ -41,10 +50,14 @@ async def get_db() -> AsyncSession:
 
 
 async def init_db():
-    """启动时创建所有表。"""
+    """Schema changes are applied explicitly by Alembic, never to an unknown user DB."""
     async with engine.begin() as conn:
-        from app.models.db_models import Interview, Resume, Token, User  # noqa: F401
-        await conn.run_sync(Base.metadata.create_all)
+        from app.models.db_models import Token, User  # noqa: F401
+        from app.models import translation  # noqa: F401
+        from sqlalchemy import inspect
+        tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
+        if not set(Base.metadata.tables).issubset(tables):
+            raise RuntimeError("数据库尚未迁移，请在 backend 运行: python -m alembic upgrade head")
 
 
 async def close_db():

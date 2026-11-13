@@ -1,35 +1,26 @@
 /// <reference types="vite/client" />
+import type { SubtitlePreferences, SubtitleFitResult, TranslationAPI } from '../../electron/translation/contracts';
 
 interface ElectronAPI {
-  audio: {
-    startCapture(opts: { source?: 'mic' | 'system' | 'both'; streamUrl?: string }): Promise<unknown>;
-    stopCapture(): Promise<void>;
-    getSnapshot(): Promise<unknown>;
-    sendControl(msg: unknown): Promise<unknown>;
-    sendMicFrame(frame: Uint8Array): void;
-    sendSystemFrame(frame: Uint8Array): void;
-    onState(cb: (data: unknown) => void): () => void;
-    onTranscription(cb: (data: unknown) => void): () => void;
-    onLLMStart(cb: (data: unknown) => void): () => void;
-    onLLMChunk(cb: (data: unknown) => void): () => void;
-    onLLMDone(cb: (data: unknown) => void): () => void;
-    onStreamState(cb: (data: unknown) => void): () => void;
-    onLevels(cb: (data: unknown) => void): () => void;
-    onError(cb: (data: unknown) => void): () => void;
-  };
+  clipboard?: { writeText(text: string): Promise<void> };
+  translation: TranslationAPI;
   fileConvert: {
-    getLibreOfficeStatus(): Promise<{ available: boolean }>;
-    downloadLibreOffice(): Promise<{ success: boolean; path?: string; error?: string }>;
-    onDownloadProgress(cb: (data: { progress: number; stage: string; error?: string }) => void): () => void;
-    convert(inputPath: string, format: string): Promise<string>;
-    pickFile(extensions?: string[]): Promise<string | null>;
     saveFile(data: Uint8Array, defaultName: string): Promise<string | null>;
   };
   window: {
+    quit?(): Promise<{ ok: boolean }>;
+    runInBackground?(): Promise<void>;
+    captureScreens?(): Promise<{ id: string; name: string; dataUrl: string }[]>;
+    openQuick?(): Promise<void>;
     openOverlay(): Promise<void>;
     closeOverlay(): Promise<void>;
     toggleOverlay(): Promise<void>;
     setAlwaysOnTop(on: boolean): Promise<void>;
+    openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+    getSubtitlePreferences(): Promise<SubtitlePreferences>;
+    updateSubtitlePreferences(preferences: Partial<SubtitlePreferences>): Promise<SubtitlePreferences>;
+    onSubtitlePreferences(callback: (preferences: SubtitlePreferences) => void): () => void;
+    fitSubtitleContent?(height: number): Promise<SubtitleFitResult>;
   };
   storage: {
     get(key: string): Promise<string | null>;
@@ -40,6 +31,7 @@ interface ElectronAPI {
 
 declare global {
   interface Window {
+    quickAPI?: { showMain(): Promise<void> };
     electronAPI?: ElectronAPI;
   }
 }

@@ -1,85 +1,63 @@
 /**
  * AgreementScreen —— 服务协议 / 隐私政策
  */
+import { useEffect, useRef } from 'react';
 import { FileText } from 'lucide-react';
 
-const SERVICE_AGREEMENT = `AI面试助手 服务协议
+const SERVICE_AGREEMENT = `AI 实时翻译助手 · 使用说明
 
-最后更新：2026年7月
+一、服务内容
+本应用提供麦克风及系统音频实时识别、多语言文字翻译、双语字幕、图片识别、音视频与字幕文件翻译、内容整理、收藏与个人术语管理。
 
-一、服务说明
-AI面试助手（以下简称"本服务"）是一款基于人工智能技术的面试辅助工具，提供实时语音转写、AI答案生成、面试记录管理等功能。本服务仅供个人学习和面试准备使用。
+二、翻译结果
+识别与翻译由服务端配置的第三方模型处理。请结合原文判断译文；数字、专名和专业表达可能需要核对。
 
-二、免责声明
-1. 本服务生成的AI回答仅供参考，不构成任何形式的职业建议或承诺。
-2. 用户应自行判断AI生成内容的准确性和适用性，本服务不对因使用AI回答而产生的任何后果承担责任。
+三、音频使用
+请在有权处理相关内容的场景中开启采集。暂停和结束会停止采集新音频，已发送的语句会继续收尾。
 
-三、用户义务
-1. 用户不得利用本服务进行任何违法活动。
-2. 用户不得在未经允许的情况下录制、传播他人的面试内容。
+四、记录管理
+会话定稿文本保存到服务端，可在翻译记录中查看、导出和删除。术语表修改用于新会话，已有会话使用创建时的词表快照。`;
 
-四、知识产权
-本服务的软件代码、界面设计、算法模型等知识产权归开发者所有。用户生成的内容（面试记录、简历等）归用户本人所有。
+const PRIVACY_POLICY = `AI 实时翻译助手 · 数据处理说明
 
-五、协议变更
-我们保留随时修改本协议的权利。重大变更将通过应用内通知的方式告知用户。
+一、账号
+邮箱用于登录和账号识别，登录令牌保存在本机应用存储中。
 
-六、联系方式
-如有疑问，请联系：ai-interview@qq.com`;
+二、音频和文本
+开始翻译后，所选音源的音频经服务端发送到语音识别供应商，识别文本及相关术语发送到翻译供应商。翻译链路默认保存定稿文本和会话状态，不持久保存实时录音。图片只有在点击识别后才上传所选区域，服务端不保存原图。音视频文件会临时存放用于转码，完成、失败或取消后清理；服务异常重启时会清理遗留文件。识别文字和任务结果保存在账号记录中，可主动删除。
 
-const PRIVACY_POLICY = `AI面试助手 隐私政策
+三、供应商
+当前版本默认使用腾讯云语音识别；管理员可配置回退到火山引擎。图片识别使用腾讯 OCR，录音文件识别使用腾讯录音任务接口。已提交的云端录音识别无法通过本应用撤回；停止操作会停止本应用后续处理，云端仍可能产生用量。文本处理使用服务端配置的翻译模型。音频、待翻译文字及必要的上下文会发送给所选服务。
 
-最后更新：2026年7月
+四、本地设置
+音频设备标识、字幕字号和窗口位置等本机偏好保存在本地。文字翻译草稿按账号在本机暂存，清空编辑器可清除当前草稿。字幕浮窗只读取当前会话字幕，不读取账号令牌。
 
-一、信息收集
-我们收集以下信息以提供服务：
-1. 邮箱地址：用于账号注册和登录
-2. 面试语音：用于实时转写（仅在面试过程中处理，不长期存储）
-3. 简历文件：用于生成自我介绍和优化建议
-4. 面试历史记录：包括转写文本和AI回答
-
-二、信息使用
-收集的信息仅用于：
-1. 提供实时语音转写和AI回答生成
-2. 优化面试建议和简历分析
-3. 改善服务质量
-
-三、数据存储
-1. 用户数据存储在安全的云服务器上
-2. 语音数据仅在面试过程中实时处理，不会长期保存
-3. 面试记录和简历文件由用户自行管理，用户可随时删除
-
-四、第三方服务
-本服务使用以下第三方服务：
-1. DeepSeek AI：用于生成面试回答和内容优化
-2. 火山引擎：用于语音识别
-3. QQ邮箱：用于发送验证码
-
-五、用户权利
-1. 用户可随时查看、修改、删除自己的个人数据
-2. 用户可随时注销账号，注销后所有数据将被永久删除`;
+五、用户管理
+用户可以在翻译记录、收藏和术语表页面删除自己的记录。收藏为独立快照，删除原始记录后仍会保留，需另行删除。账号信息与服务运行记录按部署方的数据管理规则处理。`;
 
 interface Props { type: 'service' | 'privacy'; onClose: () => void; }
 
 export default function AgreementScreen({ type, onClose }: Props) {
   const title = type === 'service' ? '服务协议' : '隐私政策';
   const content = type === 'service' ? SERVICE_AGREEMENT : PRIVACY_POLICY;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { const previous = document.activeElement as HTMLElement | null; closeButton.current?.focus(); const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); else if (event.key === 'Tab') { event.preventDefault(); closeButton.current?.focus(); } }; window.addEventListener('keydown', escape); return () => { window.removeEventListener('keydown', escape); previous?.focus(); }; }, [onClose]);
 
   return (
     <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-white dark:bg-[#141416] rounded-2xl shadow-xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full mx-4 max-h-[80vh] flex flex-col animate-[scaleIn_150ms_ease-out]" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="bg-white dark:bg-[#141416] rounded-2xl shadow-xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full mx-4 max-h-[80vh] flex flex-col animate-[scaleIn_150ms_ease-out]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
           <div className="flex items-center gap-2.5">
-            <FileText className="w-5 h-5 text-indigo-500" strokeWidth={1.5}/>
+            <FileText className="w-5 h-5 text-teal-700" strokeWidth={1.5}/>
             <h2 className="text-base font-bold text-zinc-900 dark:text-white">{title}</h2>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+          <button ref={closeButton} type="button" aria-label={`关闭${title}`} onClick={onClose} className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <pre className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed whitespace-pre-wrap font-sans">{content}</pre>
-          <p className="text-xs text-zinc-400 mt-6">AI面试助手 v1.0.0</p>
+          <p className="text-xs text-zinc-400 mt-6">AI 实时翻译助手</p>
         </div>
       </div>
     </div>

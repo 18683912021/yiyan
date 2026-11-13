@@ -28,11 +28,11 @@ android {
     namespace "com.poc.audiocapture"
 
     defaultConfig {
-        applicationId "com.poc.audiocapture"
+        applicationId "com.yiyan.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 4
+        versionName "0.3.2"
     }
 
     signingConfigs {
@@ -56,6 +56,12 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+        }
+
+        preview {
+            initWith release
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ["release"]
         }
 
         release {

@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -10,20 +11,20 @@ _env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(_env_path)
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
-from app.routers.interview import router as interview_router
-from app.routers.resume import router as resume_router
-from app.routers.stt import router as stt_router
-from app.routers.tools import router as tools_router
+from app.routers.translation import router as translation_router
+from app.routers.workspace import router as workspace_router
+from app.routers import media
+from app.services import translation_session
 from app.db import init_db, close_db
 from app.redis import close_redis
 
 # 日志：DEBUG 级别，打印到 stderr，方便在终端直接看到
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
     stream=sys.stderr,
 )
@@ -33,7 +34,6 @@ logging.getLogger("websockets").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("hpack").setLevel(logging.WARNING)
-logging.getLogger("stt_streaming").setLevel(logging.INFO)
 
 logger = logging.getLogger("main")
 
@@ -49,17 +49,30 @@ def _global_exception_handler(exc_type, exc_value, exc_tb):
 
 sys.excepthook = _global_exception_handler
 
-app = FastAPI(title="POC Audio Capture — BE", version="0.4.0")
+app = FastAPI(title="AI 实时翻译助手", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    # Packaged Electron renderer loads file:// and sends Origin: null. Bearer
+    # authentication is still mandatory; cookies/credentialed CORS are disabled.
+    allow_origins=[origin.strip() for origin in os.getenv("CORS_ALLOWED_ORIGINS", "null").split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
 @app.on_event("startup")
 async def _startup():
     await init_db()
+    await translation_session.manager.repo.recover_after_restart()
+    await media.recover()
     logger.info("数据库 + Redis 已就绪")
 
 
 @app.on_event("shutdown")
 async def _shutdown():
+    await media.close()
+    await translation_session.manager.close()
     await close_db()
     await close_redis()
     logger.info("数据库 + Redis 已关闭")
@@ -70,18 +83,17 @@ async def _unhandled_error(request: Request, exc: Exception):
     logger.exception("请求异常: %s %s", request.method, request.url)
     return JSONResponse(
         status_code=500,
-        content={"detail": str(exc)},
+        content={"detail": "服务暂时不可用，请稍后重试"},
     )
 
 
-app.include_router(audio_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
-app.include_router(interview_router, prefix="/api")
-app.include_router(resume_router, prefix="/api")
-app.include_router(stt_router, prefix="/api")
-app.include_router(tools_router, prefix="/api")
+app.include_router(translation_router, prefix="/api")
+app.include_router(workspace_router, prefix="/api")
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "0.4.0"}
+    return {"status": "ok", "version": "1.0.0", "protocol": "translation.v1"}
+
+app.include_router(media.router, prefix="/api")

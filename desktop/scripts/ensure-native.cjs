@@ -47,7 +47,7 @@ function fail(msg) {
 
 // ── 1. 平台守卫 ──
 if (process.platform !== 'win32') {
-  log('跳过（WASAPI addon 仅 Windows，macOS 系统音频走 ScreenCaptureKit）');
+  log('跳过（WASAPI addon 仅 Windows，macOS 14.2+ 使用原生系统音频，也可选择虚拟输入）');
   process.exit(0);
 }
 

@@ -1,73 +1,38 @@
 import React from 'react';
-import ReactTestRenderer from 'react-test-renderer';
-
+import Renderer, {act} from 'react-test-renderer';
 jest.mock('react-native-safe-area-context', () => {
   const ReactLib = require('react');
+  const wrapper = ({children}: any) =>
+    ReactLib.createElement(ReactLib.Fragment, null, children);
   return {
-    SafeAreaProvider: ({children}: {children: React.ReactNode}) =>
-      ReactLib.createElement(ReactLib.Fragment, null, children),
-    SafeAreaView: ({children}: {children: React.ReactNode}) =>
-      ReactLib.createElement(ReactLib.Fragment, null, children),
+    SafeAreaProvider: wrapper,
+    SafeAreaView: wrapper,
+    useSafeAreaInsets: () => ({top: 0, bottom: 0, left: 0, right: 0}),
   };
 });
-
-jest.mock(
-  '../src/hooks/useAudioCaptureController',
-  () => ({
-    useAudioCaptureController: () => ({
-      state: {
-        capabilities: {
-          apiLevel: 35,
-          microphone: true,
-          systemAudio: true,
-          outputSampleRate: 16000,
-          outputChannels: 1,
-          outputBitDepth: 16,
-          chunkDurationMs: 40,
-        },
-        captureState: 'idle',
-        streamState: 'idle',
-        source: 'mic',
-        projectionGranted: false,
-        levels: {mic: 0, system: 0},
-        streamStats: {
-          queuedBytes: 0,
-          transportBytes: 0,
-          acknowledgedBytes: 0,
-          realtimeFrames: 0,
-          droppedFrames: 0,
-          backfillBytes: 0,
-        },
-        startedAtUtc: null,
-        result: null,
-        pendingBackfill: false,
-        error: null,
-        streamMessage: null,
-      },
-      isBusy: false,
-      canUseSystem: true,
-      needsProjection: false,
-      setSource: jest.fn(),
-      authorizeSystemAudio: jest.fn(),
-      start: jest.fn(),
-      stop: jest.fn(),
-      connect: jest.fn(),
-      disconnect: jest.fn(),
-      retryBackfill: jest.fn(),
-      shareOutput: jest.fn(),
-      clearError: jest.fn(),
-    }),
-  }),
-);
-
+jest.mock('../src/native/mobile', () => ({
+  native: {
+    get: jest.fn(async () => null),
+    set: jest.fn(async () => {}),
+    remove: jest.fn(async () => {}),
+    stopMic: jest.fn(async () => {}),
+    on: jest.fn(() => ({remove() {}})),
+  },
+}));
+jest.mock('../src/api/auth', () => ({
+  getAuthStatus: jest.fn(async () => ({email_enabled: true})),
+}));
 import App from '../App';
-
-test('renders the audio capture screen', () => {
-  let renderer: ReactTestRenderer.ReactTestRenderer;
-  ReactTestRenderer.act(() => {
-    renderer = ReactTestRenderer.create(<App />);
+test('fresh install shows translation authentication and no interview or subscription entry', async () => {
+  let renderer: Renderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = Renderer.create(<App />);
   });
-
-  expect(JSON.stringify(renderer!.toJSON())).toContain('Audio Capture Lab');
-  ReactTestRenderer.act(() => renderer!.unmount());
+  const content = JSON.stringify(renderer!.toJSON());
+  expect(content).toContain('登录译言');
+  expect(content).toContain('注册账号');
+  expect(content).toContain('连接设置');
+  expect(content).not.toContain('面试');
+  expect(content).not.toContain('购买');
+  await act(async () => renderer!.unmount());
 });

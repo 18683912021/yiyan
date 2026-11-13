@@ -57,8 +57,19 @@ async function main() {
   delete env.ELECTRON_RUN_AS_NODE;
 
   const child = spawn(electronPath, ['.'], { stdio: 'inherit', env });
-
-  child.on('exit', (code) => process.exit(code ?? 1));
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    // Development main handles SIGTERM through app.quit()/before-quit so tail
+    // frames and unsaved-subtitle confirmation complete before this parent exits.
+    // Never force-kill after an arbitrary timeout shorter than the drain period.
+    child.kill('SIGTERM');
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  process.once('exit', () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); });
+  child.on('exit', (code) => { process.exit(stopping ? 0 : code ?? 1); });
   child.on('error', (err) => {
     console.error('[launch-electron] 启动失败:', err.message);
     process.exit(1);

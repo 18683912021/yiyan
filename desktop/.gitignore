@@ -2,7 +2,12 @@ node_modules/
 dist-renderer/
 dist-electron/
 release/
+release-e2e/
 coverage/
+test-results/
+playwright-report/
+test-results-packaged/
+local-integration-results/
 *.tsbuildinfo
 *.log
 .env.local

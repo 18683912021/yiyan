@@ -1,106 +1,204 @@
-/**
- * API 请求基础层 —— 统一超时、错误处理、JSON 解析。
- *
- * 所有 API 模块通过此 client 发请求，后期改鉴权、加拦截器只改这里。
- */
-
 import {API_BASE} from '../config';
-import {getToken} from '../utils/token';
-
-const DEFAULT_TIMEOUT_MS = 15_000;
-
+import {native} from '../native/mobile';
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public detail: string,
-  ) {
+  constructor(public status: number, public detail: string) {
     super(detail);
-    this.name = 'ApiError';
   }
 }
-
-async function _headers(withAuth: boolean, extra: Record<string, string> = {}): Promise<Record<string, string> | undefined> {
-  const h: Record<string, string> = {...extra};
-  if (withAuth) {
-    const token = await getToken();
-    if (token) { h['Authorization'] = `Bearer ${token}`; }
-  }
-  return Object.keys(h).length > 0 ? h : undefined;
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }
-
-async function request<T = any>(
+let expired: (() => void) | undefined;
+export function onExpired(fn?: () => void) {
+  expired = fn;
+}
+export function errorText(value: any, status: number) {
+  const detail = value?.detail ?? value?.message;
+  return typeof detail === 'string'
+    ? detail
+    : Array.isArray(detail)
+    ? detail.map(x => x.msg).join('；')
+    : typeof detail?.message === 'string'
+    ? detail.message
+    : `请求失败（${status}）`;
+}
+async function headers(auth: boolean): Promise<Record<string, string>> {
+  const token = auth ? await native.get('auth_token') : null;
+  return token ? {Authorization: `Bearer ${token}`} : {};
+}
+async function request<T>(
   method: string,
   path: string,
-  body?: Record<string, unknown>,
-  timeoutMs: number = DEFAULT_TIMEOUT_MS,
-  withAuth: boolean = false,
+  body: unknown,
+  auth: boolean,
+  options: RequestOptions = {},
+  text = false,
 ): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+  const abort = () => controller.abort();
+  options.signal?.addEventListener('abort', abort);
+  const timer = setTimeout(abort, options.timeoutMs ?? 20000);
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    if (options.signal?.aborted) controller.abort();
+    const multipart = body instanceof FormData;
+    const response = await fetch(API_BASE + path, {
       method,
-      headers: body
-        ? {...(await _headers(withAuth)), 'Content-Type': 'application/json'}
-        : await _headers(withAuth),
-      body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
+      headers: {
+        ...(await headers(auth)),
+        ...(body && !multipart ? {'Content-Type': 'application/json'} : {}),
+      },
+      body: body
+        ? multipart
+          ? (body as FormData)
+          : JSON.stringify(body)
+        : undefined,
     });
-
-    const data = await res.json().catch(() => ({}));
-
-    if (!res.ok) {
-      let detail = data.detail || `请求失败 (${res.status})`;
-      // Pydantic 422 返回 [{type, loc, msg, input}]，提取 msg
-      if (Array.isArray(detail)) {
-        detail = detail.map((e: any) => e.msg || JSON.stringify(e)).join('；');
-      }
-      throw new ApiError(res.status, detail);
+    if (response.status === 401 && auth) expired?.();
+    const raw = await response.text();
+    if (text && response.ok) return raw as T;
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new ApiError(
+        response.status,
+        '服务返回了无法识别的内容，请检查服务地址',
+      );
     }
-
+    if (!response.ok)
+      throw new ApiError(response.status, errorText(data, response.status));
     return data as T;
-  } catch (err: unknown) {
-    if (err instanceof ApiError) { throw err; }
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new ApiError(0, '请求超时，请检查网络');
-    }
-    throw new ApiError(0, '网络错误，请检查网络连接');
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      0,
+      controller.signal.aborted
+        ? '请求已取消或超时，请重试'
+        : '无法连接服务，请检查网络和服务地址',
+    );
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
   }
 }
-
-export const api = {
-  get: <T = any>(path: string, withAuth = false) => request<T>('GET', path, undefined, DEFAULT_TIMEOUT_MS, withAuth),
-  post: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false) =>
-    request<T>('POST', path, body, DEFAULT_TIMEOUT_MS, withAuth),
-  put: <T = any>(path: string, body?: Record<string, unknown>, withAuth = false) =>
-    request<T>('PUT', path, body, DEFAULT_TIMEOUT_MS, withAuth),
-  del: <T = any>(path: string, withAuth = false) =>
-    request<T>('DELETE', path, undefined, DEFAULT_TIMEOUT_MS, withAuth),
-  upload: <T = any>(path: string, formData: FormData) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    return getToken().then(token => {
-      const headers: Record<string, string> = {};
-      if (token) { headers['Authorization'] = `Bearer ${token}`; }
-      return fetch(`${API_BASE}${path}`, {
-        method: 'POST',
-        body: formData,
-        headers,
-        signal: controller.signal,
-      });
-    }).then(async res => {
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        let detail = data.detail || '上传失败';
-        if (Array.isArray(detail)) {
-          detail = detail.map((e: any) => e.msg || JSON.stringify(e)).join('；');
+/** RN fetch has no reliable incremental body reader. XHR responseText exposes SSE chunks. */
+export async function stream(
+  path: string,
+  body: object,
+  onEvent: (event: any) => void,
+  signal: AbortSignal,
+) {
+  const authHeaders = await headers(true);
+  if (signal.aborted) throw new Error('已停止');
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let consumed = 0;
+    let pending = '';
+    let done = false;
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error);
+      else resolve();
+    };
+    const abort = () => {
+      xhr.abort();
+      finish(new Error('已停止，部分结果尚未保存'));
+    };
+    const parse = () => {
+      if (xhr.status !== 200 || settled) return;
+      pending += xhr.responseText.slice(consumed);
+      consumed = xhr.responseText.length;
+      pending = pending.replace(/\r\n/g, '\n');
+      let index;
+      while ((index = pending.indexOf('\n\n')) >= 0) {
+        const block = pending.slice(0, index);
+        pending = pending.slice(index + 2);
+        const data = block
+          .split('\n')
+          .filter(x => x.startsWith('data:'))
+          .map(x => x.slice(5).trimStart())
+          .join('\n');
+        if (!data) continue;
+        try {
+          const event = JSON.parse(data);
+          if (event.type === 'error') {
+            finish(new Error(event.message || '处理未完成'));
+            xhr.abort();
+            return;
+          }
+          if (event.type === 'done') done = true;
+          onEvent(event);
+        } catch (error) {
+          finish(
+            error instanceof Error ? error : new Error('无法读取翻译结果'),
+          );
+          xhr.abort();
+          return;
         }
-        throw new ApiError(res.status, detail);
       }
-      return data as T;
-    }).finally(() => clearTimeout(timer));
-  },
+    };
+    xhr.open('POST', API_BASE + path);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    Object.entries(authHeaders).forEach(([key, value]) =>
+      xhr.setRequestHeader(key, value),
+    );
+    xhr.timeout = 610000;
+    xhr.onprogress = parse;
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState === 3) parse();
+    };
+    xhr.onload = () => {
+      parse();
+      if (xhr.status === 401) expired?.();
+      if (xhr.status !== 200) {
+        let data;
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {}
+        finish(new ApiError(xhr.status, errorText(data, xhr.status)));
+      } else
+        finish(
+          done ? undefined : new Error('连接已中断，部分结果尚未保存，请重试'),
+        );
+    };
+    xhr.onerror = () => finish(new Error('网络中断，请重试'));
+    xhr.ontimeout = () => finish(new Error('处理超时，请重试'));
+    xhr.onabort = () => finish(new Error('已停止，部分结果尚未保存'));
+    signal.addEventListener('abort', abort);
+    xhr.send(JSON.stringify(body));
+  });
+}
+export const api = {
+  get: <T = any>(path: string, auth = false, options?: RequestOptions) =>
+    request<T>('GET', path, undefined, auth, options),
+  post: <T = any>(
+    path: string,
+    body?: Record<string, unknown>,
+    auth = false,
+    options?: RequestOptions,
+  ) => request<T>('POST', path, body, auth, options),
+  put: <T = any>(
+    path: string,
+    body?: Record<string, unknown>,
+    auth = false,
+    options?: RequestOptions,
+  ) => request<T>('PUT', path, body, auth, options),
+  patch: <T = any>(
+    path: string,
+    body?: Record<string, unknown>,
+    auth = false,
+    options?: RequestOptions,
+  ) => request<T>('PATCH', path, body, auth, options),
+  del: <T = any>(path: string, auth = false) =>
+    request<T>('DELETE', path, undefined, auth),
+  upload: <T = any>(path: string, body: FormData) =>
+    request<T>('POST', path, body, true, {timeoutMs: 120000}),
+  text: (path: string) =>
+    request<string>('GET', path, undefined, true, {}, true),
+  stream,
 };

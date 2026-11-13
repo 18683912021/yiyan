@@ -1,6 +1,7 @@
 {
   "name": "audio-capture",
-  "version": "0.1.0",
+  "description": "译言 — 多语言实时字幕、文字与文件翻译、个人术语和收藏",
+  "version": "0.2.3",
   "private": true,
   "packageManager": "pnpm@9.15.0",
   "engines": {
@@ -8,12 +9,16 @@
   },
   "main": "dist-electron/main.js",
   "scripts": {
-    "predev": "node scripts/ensure-native.cjs",
-    "dev": "concurrently \"vite\" \"tsc -p electron/tsconfig.json --watch\" \"node scripts/launch-electron.cjs\"",
-    "build": "vite build && tsc -p electron/tsconfig.json && node scripts/ensure-native.cjs && electron-builder",
+    "predev": "node scripts/check-backend.cjs && node scripts/ensure-native.cjs",
+    "dev": "concurrently --kill-others \"vite\" \"tsc -p electron/tsconfig.json --watch\" \"node scripts/launch-electron.cjs\"",
+    "build:app": "node scripts/clean-build.cjs && vite build && tsc -p electron/tsconfig.json",
+    "build": "pnpm build:app && node scripts/ensure-native.cjs && electron-builder",
+    "pack": "pnpm build:app && node scripts/ensure-native.cjs && electron-builder --dir",
     "ensure:native": "node scripts/ensure-native.cjs",
     "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:e2e": "tsc -p electron/tsconfig.json && playwright test",
+    "test:packaged": "playwright test -c playwright.packaged.config.ts",
     "lint": "eslint src/ electron/"
   },
   "dependencies": {
@@ -27,6 +32,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.16.0",
+    "@playwright/test": "^1.64.0",
     "@types/node": "24.13.3",
     "@types/react": "19.0.2",
     "@types/react-dom": "19.0.2",

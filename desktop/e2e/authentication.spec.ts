@@ -1,0 +1,81 @@
+import { test, expect } from '@playwright/test';
+
+test('空账号从验证码注册开始，退出后密码登录和验证码登录均可用', async ({ page, request }) => {
+  const email = `registered-${Date.now()}@example.test`;
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '欢迎回来', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '创建账号', exact: true }).click();
+  await page.getByLabel('邮箱地址', { exact: true }).fill(email);
+  await page.getByRole('button', { name: '发送验证码', exact: true }).click();
+  await expect(page.getByText('验证码已发送，请检查收件箱和垃圾邮件。')).toBeVisible();
+  const mail = await request.get(`http://127.0.0.1:18010/__test__/mailbox?email=${encodeURIComponent(email)}`);
+  const { code } = await mail.json() as { code: string };
+  expect(code).toMatch(/^\d{6}$/);
+  await page.getByLabel('验证码', { exact: true }).fill(code);
+  await page.getByLabel('设置密码', { exact: true }).fill('Registered-password-42');
+  await page.getByLabel('确认密码', { exact: true }).fill('Registered-password-42');
+  await page.getByLabel('已阅读并同意', { exact: false }).check();
+  await page.getByRole('button', { name: '注册并进入工作台' }).click();
+  await expect(page.getByRole('heading', { name: '实时翻译' })).toBeVisible();
+  await page.getByRole('button', { name: '稍后设置' }).click();
+  const logout = async () => {
+    await page.getByRole('link', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '账户', exact: true }).click();
+    await page.getByRole('button', { name: '退出登录', exact: true }).click();
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '欢迎回来', exact: true })).toBeVisible();
+  };
+  await logout();
+  await page.getByLabel('邮箱地址', { exact: true }).fill(email);
+  await page.getByLabel('密码', { exact: true }).fill('incorrect-password');
+  await page.getByLabel('已阅读并同意', { exact: false }).check();
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('密码错误');
+  await page.getByLabel('密码', { exact: true }).fill('Registered-password-42');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '实时翻译' })).toBeVisible();
+  await logout();
+  await page.getByRole('button', { name: '验证码登录', exact: true }).click();
+  await page.getByLabel('邮箱地址', { exact: true }).fill(email);
+  await page.getByRole('button', { name: '发送验证码', exact: true }).click();
+  await expect(page.getByText('验证码已发送，请检查收件箱和垃圾邮件。')).toBeVisible();
+  const latest = await (await request.get(`http://127.0.0.1:18010/__test__/mailbox?email=${encodeURIComponent(email)}`)).json() as { code: string };
+  await page.getByLabel('验证码', { exact: true }).fill(latest.code);
+  await page.getByLabel('已阅读并同意', { exact: false }).check();
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '实时翻译' })).toBeVisible();
+});
+
+test('邮件未配置时明确提示且不允许发送，密码登录仍可用', async ({ page }) => {
+  let codeRequests = 0;
+  await page.route('**/api/auth/status', route => route.fulfill({ json: { ok: true, email_enabled: false, registration_enabled: false, password_login_enabled: true, message: '验证码邮件暂不可用。已有账号可以使用密码登录。' } }));
+  await page.route('**/api/auth/send-code', route => { codeRequests += 1; return route.abort(); });
+  await page.goto('/');
+  await expect(page.getByText('验证码邮件暂不可用。已有账号可以使用密码登录。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '验证码登录', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '创建账号', exact: true }).click();
+  await expect(page.getByRole('button', { name: '发送验证码', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '注册并进入工作台' })).toBeDisabled();
+  expect(codeRequests).toBe(0);
+  await page.getByRole('button', { name: '去登录', exact: true }).click();
+  await page.getByLabel('邮箱地址', { exact: true }).fill('translation-e2e@example.test');
+  await page.getByLabel('密码', { exact: true }).fill('Translation-e2e-only-42');
+  await page.getByLabel('已阅读并同意', { exact: false }).check();
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '实时翻译' })).toBeVisible();
+});
+
+test('登录服务断网后可重试恢复，SMTP错误在输入框未失焦时也可见', async ({ page }) => {
+  await page.route('**/api/auth/status', route => route.abort('connectionrefused'));
+  await page.goto('/');
+  await expect(page.getByText('暂时无法连接登录服务，请检查网络后重试。', { exact: false })).toBeVisible();
+  await page.unroute('**/api/auth/status');
+  await page.getByRole('button', { name: '重新检测' }).click();
+  await page.getByRole('button', { name: '创建账号', exact: true }).click();
+  await page.getByLabel('邮箱地址', { exact: true }).fill(`smtp-failure-${Date.now()}@example.test`);
+  await page.route('**/api/auth/send-code', route => route.fulfill({ status: 503, json: { detail: '邮件服务认证失败，请联系服务管理员检查发件授权码' } }));
+  await page.getByRole('button', { name: '发送验证码', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('邮件服务认证失败');
+  await expect(page.getByRole('button', { name: '发送验证码', exact: true })).toBeEnabled();
+  await page.screenshot({ path: 'test-results/auth-mail-error.png' });
+});
