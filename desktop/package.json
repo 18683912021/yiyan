@@ -1,7 +1,7 @@
 {
   "name": "audio-capture",
   "description": "译言 — 多语言实时字幕、文字与文件翻译、个人术语和收藏",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "packageManager": "pnpm@9.15.0",
   "engines": {

@@ -2,7 +2,7 @@
 
 面向会议、课程、口述交流与日常阅读的多语言翻译工具。桌面端提供实时双语字幕、文字与文件翻译、术语和收藏；手机端按移动场景设计，仅采集麦克风，包含 Android 与 iOS 工程。后端统一管理账号、腾讯语音识别、翻译和记录。
 
-开发与展示默认使用本地服务，不默认连接旧版线上服务。实现边界、验证结果和剩余真机验收项见 [实施验收记录](backend/UPGRADE_V2.md)。
+开发默认使用本地服务，桌面发布包连接译言线上服务。实现边界和真机验收项见 [实施验收记录](backend/UPGRADE_V2.md)。
 
 ## 翻译版开发
 
@@ -40,7 +40,7 @@ pnpm dev
 
 启动前的 `predev` 会先运行 `scripts/check-backend.cjs`，直接检查所配置后端的 `/health` 和 `translation.v1` 协议，再检查原生依赖。后端不可达或响应不符时会停止启动并给出说明；它不会替你启动后端。请先保持后端终端运行，再启动桌面。开发代理遇到后端断开会返回结构化 503，页面可以重试。
 
-`VITE_API_BASE_URL` 同时控制开发代理和主进程翻译 WebSocket 的服务地址，默认 `http://127.0.0.1:8010`。本项目目前为本地独立副本，没有部署翻译线上服务。Windows 系统音频使用 WASAPI；macOS 14.2+ 使用 Electron 的原生 CoreAudio Tap 系统音频入口，无需先安装虚拟声卡，仍需系统授权。较早 macOS 可主动选择已配置的虚拟输入或麦克风。能力判断和合成输入测试不能证明实体音源已验收；最新检查仍在等待系统授权或设备返回，见 [macOS 系统音频与启动排查](docs/macOS系统音频与启动排查.md)。麦克风和系统音频是采集来源，不等于说话人识别。
+`VITE_API_BASE_URL` 同时控制 HTTP API 和主进程翻译 WebSocket 的服务地址。开发默认 `http://127.0.0.1:8010`，正式构建默认 `https://yiyan.iyouzi.cc`。Windows 系统音频使用 WASAPI；macOS 14.2+ 使用 Electron 的原生 CoreAudio Tap 系统音频入口，无需先安装虚拟声卡，仍需系统授权。较早 macOS 可主动选择已配置的虚拟输入或麦克风。能力判断和合成输入测试不能证明实体音源已验收；最新检查仍在等待系统授权或设备返回，见 [macOS 系统音频与启动排查](docs/macOS系统音频与启动排查.md)。麦克风和系统音频是采集来源，不等于说话人识别。
 
 修改 Electron 主进程、权限入口或启动配置后，需要完整退出应用并重新执行开发命令；仅刷新页面或 Vite 热更新不会替换正在运行的主进程。关闭窗口会保留托盘，不能代替退出。开发终端按 `Ctrl+C` 会请求正常退出，等待尾帧、识别和翻译收尾；若保存状态未确认，会提示返回导出或明确退出。启动器不再用固定短超时强杀 Electron，请等待退出完成。
 
@@ -67,8 +67,8 @@ Windows 本机构建先运行 `pnpm build:app`、`pnpm ensure:native`，再运�
 # 在 desktop/，先构建仅供测试的应用目录
 VITE_API_BASE_URL=http://127.0.0.1:18011 pnpm pack --mac --arm64
 pnpm test:packaged
-# 测试完成后重新构建日常使用的 8010 版本
-VITE_API_BASE_URL=http://127.0.0.1:8010 pnpm build --mac --arm64
+# 测试完成后构建连接线上服务的发布版本
+pnpm build --mac --arm64
 ```
 
 打包验收从实际 `.app` 的 `file://` 页面测试注册、字幕和归档（独立临时数据、合成采集设备、测试邮件/ASR/翻译 provider），不等于真实发信或硬件识别验收。`TRANSLATION_TEST_PORT` 可改测试端口，构建时的 `VITE_API_BASE_URL` 必须与之对应。仅开发需要手工种子账号时可显式使用 `scripts/create_local_user.py`；正常注册流程仍走邮箱验证码。

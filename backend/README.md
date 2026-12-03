@@ -25,6 +25,8 @@ test -f .env || cp config.example.env .env
 
 ## 模块
 
+线上运行采用独立 Docker Compose 项目，部署步骤见 [线上维护说明](deploy/README.md)。
+
 | 路径 | 职责 |
 | --- | --- |
 | `app/routers/auth.py` | 验证码 / 密码登录、注册、找回密码、用户信息 |

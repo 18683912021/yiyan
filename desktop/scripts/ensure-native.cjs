@@ -127,6 +127,17 @@ log('addon 已拷贝到 dist-electron/audio/native/build/Release/');
 
 // ── 5. 重编后自动冒烟（真实 Electron 主进程：加载 addon + 采集 1s）──
 if (rebuilt) {
+  if (process.argv.includes('--load-only')) {
+    const addon = path.join(DEST_DIR, 'wasapi_loopback.node');
+    const run = spawnSync(electronPath, ['-e', 'if (typeof require(process.argv[1]).WasapiLoopback !== "function") process.exit(1)', addon], {
+      stdio: 'inherit',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      timeout: 30000,
+    });
+    if (run.error || run.status !== 0) fail('Electron 无法在无设备模式加载 WASAPI 模块');
+    log('Electron 已通过 WASAPI 模块加载检查');
+    process.exit(0);
+  }
   log('运行 smoke-addon 冒烟验证 ...');
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE; // VSCode 集成终端会注入该变量，让 Electron 变纯 Node

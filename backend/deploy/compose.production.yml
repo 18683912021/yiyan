@@ -1,0 +1,89 @@
+name: yiyan
+
+services:
+  backend:
+    image: yiyan-backend:${YIYAN_RELEASE:?Set the versioned image tag}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8030:8010"
+    volumes:
+      - type: bind
+        source: ${YIYAN_ROOT:-/opt/yiyan}/config/backend.env
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${YIYAN_ROOT:-/opt/yiyan}/data/backend
+        target: /app/data
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=2))['protocol'] == 'translation.v1'"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+    networks: [default, data]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.70
+    security_opt: ["no-new-privileges:true"]
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: yiyan
+      POSTGRES_USER: yiyan
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    command: ["postgres", "-c", "shared_buffers=24MB", "-c", "max_connections=18", "-c", "work_mem=2MB"]
+    secrets: [db_password]
+    volumes:
+      - type: bind
+        source: ${YIYAN_ROOT:-/opt/yiyan}/data/pg
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "yiyan", "-d", "yiyan"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [data]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.40
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "16mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - type: bind
+        source: ${YIYAN_ROOT:-/opt/yiyan}/data/redis
+        target: /data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [data]
+    mem_limit: 40m
+    memswap_limit: 40m
+    cpus: 0.15
+
+networks:
+  data:
+    internal: true
+
+secrets:
+  db_password:
+    file: ${YIYAN_ROOT:-/opt/yiyan}/config/db_password
