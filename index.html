@@ -14,8 +14,8 @@
   <meta property="og:image" content="https://yiyan.iyouzi.cc/website-assets/workspace.webp">
   <link rel="canonical" href="https://yiyan.iyouzi.cc/">
   <link rel="icon" href="./website-assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./website-assets/site.css">
-  <script src="./website-assets/site.js" defer></script>
+  <link rel="stylesheet" href="./website-assets/site.css?v=yellowstone">
+  <script src="./website-assets/site.js?v=yellowstone" defer></script>
 </head>
 <body id="top">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -27,8 +27,6 @@
     <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M17.05 12.54c.03 3.05 2.68 4.07 2.71 4.08-.03.07-.43 1.46-1.4 2.89-.84 1.23-1.72 2.46-3.09 2.48-1.35.04-1.78-.79-3.33-.79-1.56 0-2.04.77-3.32.82-1.32.05-2.32-1.33-3.17-2.56-1.72-2.49-3.04-7.04-1.26-10.11a4.9 4.9 0 0 1 4.14-2.5c1.3-.02 2.52.87 3.32.87.79 0 2.28-1.07 3.83-.91.64.03 2.49.26 3.68 2-1.49.93-2.13 2.13-2.11 3.73ZM14.66 5.2c.7-.87 1.18-2.07 1.05-3.27-1.02.04-2.27.68-3.01 1.54-.66.75-1.25 1.98-1.09 3.14 1.15.09 2.34-.59 3.05-1.41Z"/></symbol>
     <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 4.3 10.8 3v8.2H2.5zm9.5-1.5 9.5-1.4v9.8H12zm-9.5 9.6h8.3v8.2l-8.3-1.3zm9.5 0h9.5v9.7L12 20.8z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 4.8a1 1 0 0 1 1.5-.86l11 7.2a1 1 0 0 1 0 1.72l-11 7.2A1 1 0 0 1 7 19.2z"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4h4v16H6zm8 0h4v16h-4z"/></symbol>
-    <symbol id="i-captions" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2.6"/><path d="M10 10a2.5 2.5 0 1 0 0 4m7-4a2.5 2.5 0 1 0 0 4"/></symbol>
   </svg>
   <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="site-header">
@@ -56,22 +54,26 @@
         </div>
         <p class="hero-meta"><span>v0.2.5</span><i aria-hidden="true"></i>Apple Silicon Mac · Windows x64</p>
       </div>
-      <figure class="demo" aria-label="山间清晨的双语字幕演示">
+      <figure class="demo" aria-labelledby="demo-title">
         <div class="demo-picture">
-          <img class="landscape" src="./website-assets/ridge.webp" width="1536" height="1024" alt="晨光映亮山脊，薄雾从山谷的松林间升起" fetchpriority="high">
-          <div class="demo-top"><span class="demo-badge"><i aria-hidden="true"></i>字幕演示</span><span class="language-pair" aria-label="英语译为中文">EN <b aria-hidden="true">/</b> 中文</span></div>
-          <div class="subtitle" id="demo-subtitle">
-            <p class="subtitle-en" lang="en">The first light reaches the ridge.</p>
-            <p class="subtitle-zh">第一缕晨光落在山脊上。</p>
+          <video id="field-video" width="960" height="540" controls playsinline preload="none" poster="./website-assets/yellowstone-field.webp" aria-label="黄石公园现场讲解，英语原声，可选双语字幕">
+            <source src="./website-assets/yellowstone-field.mp4" type="video/mp4">
+            <track id="track-bilingual" kind="captions" srclang="mul" label="英中双语" src="./website-assets/yellowstone-bilingual.vtt" default>
+            <track id="track-chinese" kind="subtitles" srclang="zh-Hans" label="仅中文" src="./website-assets/yellowstone-zh.vtt">
+            <a href="./website-assets/yellowstone-field.mp4">打开实拍视频</a>
+          </video>
+          <button class="demo-start" type="button" aria-label="播放现场原声" hidden><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+          <div class="poster-caption" aria-hidden="true" hidden>
+            <p lang="en">Today, it erupts every 94 minutes,</p>
+            <p>现在，它每 94 分钟喷发一次，</p>
           </div>
         </div>
-        <figcaption class="demo-controls">
-          <span class="demo-static">山间的清晨 · 英中字幕示例</span>
-          <div class="transport" hidden>
-            <button class="play" type="button" id="demo-play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放字幕</span></button>
-            <input class="seek" type="range" min="0" max="15" step="0.1" value="0" aria-label="字幕演示进度">
-            <span class="clock" aria-hidden="true"><span id="demo-time">0:00</span> / 0:15</span>
-            <button class="mode" type="button" aria-label="仅显示译文" aria-pressed="false" title="仅显示译文"><svg class="icon" aria-hidden="true"><use href="#i-captions"/></svg><span>双语</span></button>
+        <p class="demo-error" role="status" hidden>视频未能播放。<a href="./website-assets/yellowstone-field.mp4">直接打开原声片段</a></p>
+        <figcaption class="demo-credit">
+          <div><strong id="demo-title">老忠实泉有多准时？</strong><a href="https://www.usgs.gov/media/videos/yellowstone-volcano-update-june-2023" target="_blank" rel="noopener noreferrer">黄石公园现场原声 · USGS，2023</a></div>
+          <div class="caption-modes" role="group" aria-label="演示字幕语言" hidden>
+            <button type="button" aria-controls="track-bilingual" aria-pressed="true">双语</button>
+            <button type="button" aria-controls="track-chinese" aria-pressed="false">仅中文</button>
           </div>
         </figcaption>
       </figure>
@@ -84,18 +86,18 @@
     <section class="gallery-section" id="workspace" aria-labelledby="gallery-heading">
       <div class="wrap">
         <div class="section-heading">
-          <div><h2 id="gallery-heading">看看译言工作台</h2><p>同一段讲解，在听译时跟读，在结束后校对。</p></div>
+          <div><h2 id="gallery-heading">看看译言工作台</h2><p>这段黄石公园讲解，也可以在工作台里跟读、回看和校对。</p></div>
           <div class="gallery-tabs" aria-label="选择应用界面">
             <a id="tab-live" href="#screen-live">实时听译</a>
             <a id="tab-record" href="#screen-record">会话记录</a>
           </div>
         </div>
         <figure class="gallery-panel" id="screen-live">
-          <div class="screen-mat"><a class="screen-link" href="./website-assets/workspace.webp" target="_blank" rel="noopener" aria-label="查看实时听译界面原图（新标签页）"><img src="./website-assets/workspace.webp" width="1800" height="1080" loading="lazy" alt="译言实时翻译工作台，英语原文和中文译文并排展示，当前语句标有同传预览"></a></div>
+          <div class="screen-mat"><a class="screen-link" href="./website-assets/workspace.webp" target="_blank" rel="noopener" aria-label="查看实时听译界面原图（新标签页）"><img src="./website-assets/workspace.webp" width="1800" height="1110" loading="lazy" alt="译言工作台正在听译黄石公园讲解，英语原文与中文译文并排显示，当前语句标有同传预览"></a></div>
           <figcaption><span>实时听译 · 系统音频，英语译为中文</span><a href="./website-assets/workspace.webp" target="_blank" rel="noopener" aria-label="放大实时听译截图（新标签页）"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg>查看原图</a></figcaption>
         </figure>
         <figure class="gallery-panel" id="screen-record">
-          <div class="screen-mat"><a class="screen-link" href="./website-assets/session.webp" target="_blank" rel="noopener" aria-label="查看会话记录界面原图（新标签页）"><img src="./website-assets/session.webp" width="1800" height="1080" loading="lazy" alt="译言会话记录，四句英中字幕各有时间戳，支持查找原文或译文以及导出记录"></a></div>
+          <div class="screen-mat"><a class="screen-link" href="./website-assets/session.webp" target="_blank" rel="noopener" aria-label="查看会话记录界面原图（新标签页）"><img src="./website-assets/session.webp" width="1800" height="1110" loading="lazy" alt="老忠实泉讲解的会话记录，四句英中字幕各有时间戳，可搜索、校对或导出"></a></div>
           <figcaption><span>会话记录 · 按时间查找、校对和导出字幕</span><a href="./website-assets/session.webp" target="_blank" rel="noopener" aria-label="放大会话记录截图（新标签页）"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg>查看原图</a></figcaption>
         </figure>
       </div>

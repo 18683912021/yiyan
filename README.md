@@ -8,6 +8,8 @@
 
 [译言官网](https://yiyan.iyouzi.cc/) 使用仓库根目录的 `index.html` 和 `website-assets/`，无需构建。Nginx 的站点目录为 `/www/wwwroot/yiyan.iyouzi.cc/`，`/api/` 继续反代至后端。
 
+首页实拍演示节选自美国地质调查局黄石火山观测站 2023 年 6 月的现场讲解，原片剪辑为 Liz Westby。片段采用原片 00:24.067 至 00:39.867 的画面和现场声音，封面取自同一段视频。字幕先通过译言识别和翻译，再按原声分句校对，以 WebVTT 随视频播放。[USGS 原片与公有领域标注](https://www.usgs.gov/media/videos/yellowstone-volcano-update-june-2023)
+
 发布新版时，将 `installers/` 中的 Mac、Windows 安装包放入站点的 `downloads/`，使用首页下载链接中的版本化文件名。同步更新首页的版本、架构、文件大小及 `website-assets/SHA256SUMS-<版本>.txt`。先发布并校验下载文件和静态资源，最后替换 `index.html`。
 
 ## 翻译版开发
