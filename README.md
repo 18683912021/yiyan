@@ -38,9 +38,9 @@ pnpm dev
 # 或 npm run dev
 ```
 
-启动前的 `predev` 会先运行 `scripts/check-backend.cjs`，直接检查所配置后端的 `/health` 和 `translation.v1` 协议，再检查原生依赖。后端不可达或响应不符时会停止启动并给出说明；它不会替你启动后端。请先保持后端终端运行，再启动桌面。开发代理遇到后端断开会返回结构化 503，页面可以重试。
+启动前的 `predev` 会先运行 `scripts/check-backend.cjs`，直接检查所配置后端的 `/api/health` 和 `translation.v1` 协议，再检查原生依赖。后端不可达或响应不符时会停止启动并给出说明；它不会替你启动后端。请先保持后端终端运行，再启动桌面。开发代理遇到后端断开会返回结构化 503，页面可以重试。
 
-`VITE_API_BASE_URL` 同时控制 HTTP API 和主进程翻译 WebSocket 的服务地址。开发默认 `http://127.0.0.1:8010`，正式构建默认 `https://yiyan.iyouzi.cc`。Windows 系统音频使用 WASAPI；macOS 14.2+ 使用 Electron 的原生 CoreAudio Tap 系统音频入口，无需先安装虚拟声卡，仍需系统授权。较早 macOS 可主动选择已配置的虚拟输入或麦克风。能力判断和合成输入测试不能证明实体音源已验收；最新检查仍在等待系统授权或设备返回，见 [macOS 系统音频与启动排查](docs/macOS系统音频与启动排查.md)。麦克风和系统音频是采集来源，不等于说话人识别。
+`VITE_API_BASE_URL` 同时控制 HTTP API 和主进程翻译 WebSocket 的服务地址。开发默认 `http://127.0.0.1:8010`，正式构建默认 `https://yiyan.iyouzi.cc/api`。Windows 系统音频使用 WASAPI；macOS 14.2+ 使用 Electron 的原生 CoreAudio Tap 系统音频入口，无需先安装虚拟声卡，仍需系统授权。较早 macOS 可主动选择已配置的虚拟输入或麦克风。能力判断和合成输入测试不能证明实体音源已验收；最新检查仍在等待系统授权或设备返回，见 [macOS 系统音频与启动排查](docs/macOS系统音频与启动排查.md)。麦克风和系统音频是采集来源，不等于说话人识别。
 
 修改 Electron 主进程、权限入口或启动配置后，需要完整退出应用并重新执行开发命令；仅刷新页面或 Vite 热更新不会替换正在运行的主进程。关闭窗口会保留托盘，不能代替退出。开发终端按 `Ctrl+C` 会请求正常退出，等待尾帧、识别和翻译收尾；若保存状态未确认，会提示返回导出或明确退出。启动器不再用固定短超时强杀 Electron，请等待退出完成。
 

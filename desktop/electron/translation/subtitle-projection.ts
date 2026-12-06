@@ -9,26 +9,36 @@ export function subtitleSegments<T extends { source: string; start_ms: number }>
   return [...latest.values()].sort((a, b) => a.start_ms - b.start_ms).slice(-2);
 }
 
-/** Keep a complete bilingual sentence visible while the next sentence is pending. */
-export function stableSubtitleSegments<T extends { source: string; start_ms: number; translation_text: string; translation_state: string }>(segments: T[], dualTrack: boolean): T[] {
-  const completed = segments.filter(s => s.translation_state === 'done' && s.translation_text);
-  if (!dualTrack) return completed.length ? completed.slice(-2) : segments.slice(-1);
-  const sources = [...new Set(segments.map(s => s.source))];
-  return sources.flatMap(source => {
-    const ready = completed.filter(s => s.source === source).at(-1);
-    const latest = segments.filter(s => s.source === source).at(-1);
-    return ready ? [ready] : latest ? [latest] : [];
-  }).sort((a, b) => a.start_ms - b.start_ms);
+interface SubtitleText { translation_text: string; translation_state: string; preview_text?: string }
+
+export function subtitleTranslation(segment: SubtitleText): string {
+  const { translation_text, preview_text, translation_state } = segment;
+  if (preview_text && (translation_state === 'pending' || translation_state === 'streaming')
+      && preview_text.length > translation_text.length) return preview_text;
+  return translation_text;
 }
 
-/** Bounded review context while retaining an idle track's latest completed sentence. */
-export function subtitleContext<T extends { segment_id: string; source: string; start_ms: number; translation_state: string }>(segments: T[]): T[] {
+/** Follow live speech. In target-only mode hold readable text until the next target arrives. */
+export function liveSubtitleSegments<T extends SubtitleText & { source: string; start_ms: number }>(
+  segments: T[], dualTrack: boolean, translationOnly: boolean,
+): T[] {
+  if (!translationOnly) return subtitleSegments(segments, dualTrack);
+  const readable = segments.filter(s => subtitleTranslation(s) || s.translation_state === 'error');
+  if (!dualTrack) return readable.length ? readable.slice(-2) : segments.slice(-1);
+  const latest = subtitleSegments(segments, true);
+  const targets = subtitleSegments(readable, true);
+  return latest.map(s => targets.find(item => item.source === s.source) ?? s)
+    .sort((a, b) => a.start_ms - b.start_ms);
+}
+
+/** Keep an idle track's current source and most recent readable target in the overlay snapshot. */
+export function subtitleContext<T extends SubtitleText & { segment_id: string; source: string; start_ms: number }>(segments: T[]): T[] {
   const keep = new Map(segments.slice(-30).map(segment => [segment.segment_id, segment]));
   for (const source of new Set(segments.map(segment => segment.source))) {
     const latest = segments.filter(segment => segment.source === source).at(-1);
-    const complete = segments.filter(segment => segment.source === source && segment.translation_state === 'done').at(-1);
+    const translated = segments.filter(segment => segment.source === source && subtitleTranslation(segment)).at(-1);
     if (latest) keep.set(latest.segment_id, latest);
-    if (complete) keep.set(complete.segment_id, complete);
+    if (translated) keep.set(translated.segment_id, translated);
   }
   return [...keep.values()].sort((a, b) => a.start_ms - b.start_ms);
 }

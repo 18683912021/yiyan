@@ -53,7 +53,9 @@ class TranslationService:
             "Use the provided glossary translations when their source term occurs with the matching meaning."
         )
         operation = segment.get("operation", "translate")
-        if operation in {"natural", "formal", "concise"}:
+        if operation == "preview":
+            prompt += " This is unfinished live speech. Translate only the words available so far, without guessing the rest."
+        elif operation in {"natural", "formal", "concise"}:
             prompt += {"natural": " Use natural everyday phrasing without changing meaning.",
                        "formal": " Use professional, formal phrasing without adding information.",
                        "concise": " Use concise phrasing while preserving every fact and qualification."}[operation]

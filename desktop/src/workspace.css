@@ -192,7 +192,8 @@
 .tr-overlay-bar select { -webkit-app-region:no-drag; background:#243b2c; color:#e1eadd; font-size:10px; border:1px solid #72856c55; border-radius:4px; padding:2px 4px; }
 .tr-overlay-source { font-size:.68em; line-height:1.5; color:#bbcab8; margin-bottom:5px; }
 .tr-overlay-target { line-height:1.5; font-weight:500; color:#f7f8f0; }
-.tr-overlay-source,.tr-overlay-target { display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden; }
+.tr-overlay-source,.tr-overlay-target { display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden; }
+.tr-overlay-source > span,.tr-overlay-target > span { flex:none; }
 .tr-overlay-text { padding:8px 0; }
 .tr-overlay-track { color:#90a58c; margin-bottom:5px; }
 .subtitle-controls { display:flex; align-items:center; justify-content:center; gap:12px; font-size:10px; color:#9eb099; opacity:.3; min-height:22px; }

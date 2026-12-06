@@ -8,7 +8,7 @@ const os = require('node:os');
 (async () => {
   const { loadEnv } = await import('vite');
   const envConfig = loadEnv('production', path.resolve(__dirname, '..'), 'VITE_');
-  const backend = (envConfig.VITE_API_BASE_URL || 'http://127.0.0.1:8010').replace(/\/$/, '');
+  const backend = (envConfig.VITE_API_BASE_URL || 'http://127.0.0.1:8010').replace(/\/(?:api\/?)?$/, '');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'translation-packaged-smoke-'));
   let app;
   try {
@@ -23,7 +23,7 @@ const os = require('node:os');
     await page.waitForURL('file://**');
     await expect(page.getByRole('heading', { name: '欢迎回来', exact: true })).toBeVisible();
     const status = await page.evaluate(async base => {
-      const health = await fetch(base + '/health');
+      const health = await fetch(base + '/api/health');
       const auth = await fetch(base + '/api/auth/status');
       return { healthOk: health.ok, protocol: (await health.json()).protocol, authOk: auth.ok, ...await auth.json() };
     }, backend);

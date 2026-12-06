@@ -1,9 +1,9 @@
 import {native} from './native/mobile';
 // A physical Android device uses adb reverse tcp:8010 tcp:8010 during local development.
-export let API_BASE = 'http://127.0.0.1:8010';
-export let STREAM_URL = 'ws://127.0.0.1:8010/api/ws/translation/stream';
+export let API_BASE = __DEV__ ? 'http://127.0.0.1:8010' : 'https://yiyan.iyouzi.cc';
+export let STREAM_URL = API_BASE.replace(/^http/, 'ws') + '/api/ws/translation/stream';
 export function validateServer(value: string): string {
-  const match = /^(https?):\/\/([a-z0-9.-]+)(?::([0-9]{1,5}))?\/?$/i.exec(
+  const match = /^(https?):\/\/([a-z0-9.-]+)(?::([0-9]{1,5}))?(?:\/api)?\/?$/i.exec(
     value.trim(),
   );
   if (!match || (match[3] && (+match[3] < 1 || +match[3] > 65535)))

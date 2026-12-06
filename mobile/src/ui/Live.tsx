@@ -15,7 +15,7 @@ import {api} from '../api/client';
 import {useLayout} from './layout';
 import {native} from '../native/mobile';
 import {activeStates, busyStates, live, useLive} from '../translation/live';
-import {Segment} from '../translation/types';
+import {Segment, subtitleTranslation} from '../translation/types';
 import {
   Button,
   Choice,
@@ -100,37 +100,27 @@ export function LiveScreen() {
         )
         .catch(e => toast(e.message));
   }, [settings, toast]);
-  const last = state.segments[state.segments.length - 1];
+  const readable = bilingual ? state.segments : state.segments.filter(
+    item => subtitleTranslation(item) || item.translation_state === 'error',
+  );
+  const lyricsSegments = readable.length ? readable : state.segments.slice(-1);
+  const last = lyricsSegments[lyricsSegments.length - 1];
+  const lastTarget = last && subtitleTranslation(last);
   useEffect(() => {
     if (state.overlay)
       native.updateOverlay(
         last?.source_text || '正在聆听…',
-        last?.translation_text ||
+        lastTarget ||
           (last?.source_text ? '正在翻译…' : '等你说第一句话'),
         font,
         bilingual,
       );
   }, [
     last?.source_text,
-    last?.translation_text,
+    lastTarget,
     font,
     bilingual,
     state.overlay,
-  ]);
-  useEffect(() => {
-    if (follow) {
-      const timer = setTimeout(
-        () => list.current?.scrollToEnd({animated: true}),
-        100,
-      );
-      return () => clearTimeout(timer);
-    }
-  }, [
-    last?.source_text,
-    last?.translation_text,
-    state.segments.length,
-    follow,
-    full,
   ]);
   const controls = (
     <View style={{gap: 10}}>
@@ -212,11 +202,11 @@ export function LiveScreen() {
       ref={list}
       style={{flex: 1, minHeight: 0}}
       removeClippedSubviews={false}
-      data={state.segments}
+      data={lyricsSegments}
       keyExtractor={item => item.segment_id}
       onScrollBeginDrag={() => setFollow(false)}
       onContentSizeChange={() => {
-        if (follow) list.current?.scrollToEnd({animated: true});
+        if (follow) list.current?.scrollToEnd({animated: false});
       }}
       contentContainerStyle={{
         paddingHorizontal: layout.gutter,
@@ -238,18 +228,19 @@ export function LiveScreen() {
           </Text>
           <Text style={s.muted}>
             {state.status === 'live'
-              ? '靠近麦克风，正常说话即可。字幕会逐句出现。'
+              ? '靠近麦克风说话，原文和译文会随语音更新。'
               : '按下开始，原文与译文会像歌词一样，跟着声音逐句展开。'}
           </Text>
         </View>
       }
       renderItem={({item, index}) => {
-        const current = index === state.segments.length - 1;
+        const current = index === lyricsSegments.length - 1;
+        const targetText = subtitleTranslation(item);
         return (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${item.source_text}。${
-              item.translation_text || '正在翻译'
+              targetText || '正在翻译'
             }`}
             accessibilityHint="长按可复制或收藏这句字幕"
             onLongPress={() =>
@@ -258,11 +249,11 @@ export function LiveScreen() {
                   text: '复制双语',
                   onPress: () => {
                     void native
-                      .copy(item.source_text + '\n' + item.translation_text)
+                      .copy(item.source_text + '\n' + targetText)
                       .then(() => toast('已复制'));
                   },
                 },
-                {
+                ...(item.translation_state === 'done' ? [{
                   text: '收藏',
                   onPress: () => {
                     void api
@@ -282,7 +273,7 @@ export function LiveScreen() {
                       .then(() => toast('已加入收藏'))
                       .catch(e => toast(e.message));
                   },
-                },
+                }] : []),
                 {text: '取消', style: 'cancel'},
               ])
             }
@@ -307,9 +298,10 @@ export function LiveScreen() {
                 fontWeight: current ? '600' : '400',
                 color: c.green,
               }}>
-              {item.translation_text ||
+              {targetText ||
                 (item.translation_state === 'error' ? '这句翻译未完成' : '…')}
             </Text>
+            {targetText !== item.translation_text && <Text style={s.muted}>同传预览</Text>}
             {item.translation_state === 'error' && item.can_retry && (
               <Button
                 compact

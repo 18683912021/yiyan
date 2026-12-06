@@ -18,6 +18,7 @@ export interface Segment {
   source: string;
   source_text: string;
   translation_text: string;
+  preview_text?: string;
   source_language: string;
   target_language: string;
   source_revision: number;
@@ -26,6 +27,15 @@ export interface Segment {
   asr_state: string;
   translation_state: string;
   can_retry?: boolean;
+}
+export function subtitleTranslation(segment: Segment): string {
+  const {translation_text, preview_text, translation_state} = segment;
+  if (
+    preview_text &&
+    (translation_state === 'pending' || translation_state === 'streaming') &&
+    preview_text.length > translation_text.length
+  ) return preview_text;
+  return translation_text;
 }
 export interface Session {
   session_id: string;

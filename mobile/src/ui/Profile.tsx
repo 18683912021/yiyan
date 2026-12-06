@@ -62,7 +62,7 @@ export function Profile({
       <View style={s.card}>
         <Text style={s.heading}>服务连接</Text>
         <Text selectable style={s.muted}>
-          {API_BASE}
+          {API_BASE}/api
         </Text>
         <Button
           title="检查翻译服务"
@@ -150,7 +150,7 @@ export function Profile({
       )}
       <ErrorNotice message={error} />
       <Text style={[s.muted, {textAlign: 'center'}]}>
-        译言 {Platform.OS === 'ios' ? 'iOS' : 'Android'} · 0.3.2{'\n'}
+        译言 {Platform.OS === 'ios' ? 'iOS' : 'Android'} · 0.3.3{'\n'}
         与桌面端同步，按手机的方式使用。
       </Text>
       <Sheet

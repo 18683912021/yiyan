@@ -2,6 +2,8 @@
 appId: com.yiyan.desktop
 beforePack: scripts/verify-windows-native.cjs
 productName: 译言
+toolsets:
+  nsis: "1.2.1"
 directories:
   output: release
 files:

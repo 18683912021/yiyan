@@ -165,7 +165,8 @@ test('真实Electron：验证码注册、跨页采集、浮窗、尾句、导出
     await page.getByRole('button', { name: '字幕浮窗', exact: true }).click();
     const overlay = await overlayPromise;
     await expect(overlay.getByText('E2E fixture: first sentence.', { exact: true })).toBeVisible();
-    await expect(overlay.getByText('E2E fixture: tail sentence.', { exact: true })).toHaveCount(0);
+    await expect(overlay.getByText('E2E fixture: tail sentence.', { exact: true })).toBeVisible();
+    await expect(overlay.getByText('同传预览', { exact: true })).toBeVisible();
     expect(await overlay.evaluate(() => 'storage' in window.electronAPI!)).toBe(false);
     await overlay.screenshot({ path: 'test-results/electron-overlay.png' });
     await page.getByRole('button', { name: '暂停', exact: true }).click();

@@ -34,8 +34,10 @@ def signed_url(app_id, secret_id, secret_key, voice_id, language="zh", *, timest
     params = {"convert_num_mode": 1, "engine_model_type": ENGINES[language], "expired": now + 3600,
               "filter_empty_result": 0, "filter_punc": 0, "needvad": 1,
               "nonce": secrets.randbelow(1_000_000_000) if nonce is None else nonce,
-              "secretid": secret_id, "timestamp": now, "vad_silence_time": 800,
+              "secretid": secret_id, "timestamp": now,
               "voice_format": 1, "voice_id": voice_id}
+    if language in {"zh", "en"}:
+        params["vad_silence_time"] = 600
     ordered = sorted(params.items())
     path = f"asr.cloud.tencent.com/asr/v2/{app_id}"
     canonical = path + "?" + "&".join(f"{k}={v}" for k, v in ordered)
@@ -91,10 +93,14 @@ class TencentASRProvider(VolcASRProvider):
 
     async def _send_audio(self, payload, final=False):
         loop = asyncio.get_running_loop()
-        await asyncio.sleep(max(0, self.next_send_at - loop.time()))
+        now = loop.time()
+        # Anchor consecutive packets to the audio clock. Network write time and
+        # scheduler jitter must not accumulate into seconds of lag on a long call.
+        deadline = self.next_send_at if self.next_send_at >= now - 0.01 else now
+        await asyncio.sleep(max(0, deadline - now))
         if payload:
+            self.next_send_at = deadline + len(payload) / 32000
             await self.ws.send(payload)
-            self.next_send_at = loop.time() + len(payload) / 32000
         if final:
             await asyncio.sleep(max(0, self.next_send_at - loop.time()))
             await self.ws.send(json.dumps({"type": "end"}))

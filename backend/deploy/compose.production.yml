@@ -25,7 +25,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=2))['protocol'] == 'translation.v1'"]
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=2))['protocol'] == 'translation.v1'"]
       interval: 15s
       timeout: 4s
       retries: 4

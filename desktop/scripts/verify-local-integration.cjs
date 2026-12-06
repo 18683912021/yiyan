@@ -103,7 +103,7 @@ const output = path.join(desktop, 'local-integration-results');
       assert.equal(authStatus.status, 200);
       assert.equal(typeof authStatus.data.email_enabled, 'boolean');
       report.emailServiceConfigured = authStatus.data.email_enabled;
-      assert.equal((await invoke('/health')).status, 200);
+      assert.equal((await invoke('/api/health')).status, 200);
       assert.equal(new URL(page.url()).protocol, 'file:');
       await page.screenshot({ path: path.join(output, '01-login.png') });
       return { email_enabled: authStatus.data.email_enabled, missing_configuration: authStatus.data.missing_configuration };

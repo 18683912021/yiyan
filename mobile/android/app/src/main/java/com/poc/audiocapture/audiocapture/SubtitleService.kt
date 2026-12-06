@@ -108,9 +108,19 @@ class SubtitleService : Service() {
   fun update(sourceText: String, targetText: String, font: Float, both: Boolean) {
     handler.post {
       if (panel == null) return@post
-      source.text = sourceText.takeLast(300); target.text = targetText.takeLast(500)
+      showLatestLines(source, sourceText.takeLast(300))
+      showLatestLines(target, targetText.takeLast(500))
       if (font != requestedSize) {requestedSize = font; size = font.coerceIn(18f, 36f); target.textSize = size}
       if (requestedBilingual != both) {requestedBilingual = both; bilingual = both; source.visibility = if (both) View.VISIBLE else View.GONE}
+    }
+  }
+  private fun showLatestLines(view: TextView, value: String) {
+    if (view.text.toString() == value) return
+    view.text = value
+    view.post {
+      val lines = view.layout ?: return@post
+      val visibleHeight = view.height - view.compoundPaddingTop - view.compoundPaddingBottom
+      view.scrollTo(0, (lines.height - visibleHeight).coerceAtLeast(0))
     }
   }
   companion object {

@@ -9,6 +9,14 @@ from app.services.auth_service import verify_password
 from app.services.local_account import create_local_user
 
 
+def test_public_api_root_and_health_use_the_same_protocol():
+    from app.main import app
+    client = TestClient(app)
+    for path in ("/api/", "/api/health", "/health"):
+        assert client.get(path).json() == {"status": "ok", "version": app.version, "protocol": "translation.v1"}
+    assert client.get("/").status_code == 404
+
+
 def test_packaged_electron_cors_preflight_and_unknown_origin_rejected():
     from app.main import app
     # No lifespan/database startup is needed for CORS middleware preflight.

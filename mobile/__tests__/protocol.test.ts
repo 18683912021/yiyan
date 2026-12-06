@@ -6,6 +6,7 @@ import {
   encodeMicFrame,
 } from '../src/translation/protocol';
 import {validateServer} from '../src/config';
+import {type Segment, subtitleTranslation} from '../src/translation/types';
 jest.mock('../src/native/mobile', () => ({native: {}}));
 test('microphone PCM uses the backend ACP1 frame layout without UUID precision loss', () => {
   const frame = encodeMicFrame(
@@ -73,8 +74,24 @@ test('late translation revisions cannot replace newer text', () => {
     })[0]?.translation_text,
   ).toBe('new text');
 });
+test('live lyrics hold the preview until the confirmed translation catches up', () => {
+  const source: Segment = {
+    session_id: 'session', segment_id: 'one', start_ms: 0, end_ms: null, segment_seq: 1,
+    source: 'mic', source_text: 'Good morning', source_language: 'en', target_language: 'zh',
+    asr_state: 'partial', translation_state: 'pending', request_id: null,
+    source_revision: 1, translation_revision: 0, translation_text: '',
+  };
+  const [preview] = applySegmentEvent([source], {
+    type: 'translation.preview', segment: {...source, preview_text: '早上好'},
+  });
+  expect(subtitleTranslation(preview!)).toBe('早上好');
+  expect(subtitleTranslation({...preview!, asr_state: 'final', translation_state: 'streaming', translation_text: '早'})).toBe('早上好');
+  expect(subtitleTranslation({...preview!, translation_state: 'done', translation_text: '早安'})).toBe('早安');
+  expect(subtitleTranslation({...preview!, translation_state: 'error'})).toBe('');
+});
 test('server address keeps credentials off public cleartext connections', () => {
   expect(validateServer('http://10.0.2.2:8010/')).toBe('http://10.0.2.2:8010');
+  expect(validateServer('https://yiyan.iyouzi.cc/api/')).toBe('https://yiyan.iyouzi.cc');
   expect(validateServer('https://translate.example.com')).toBe(
     'https://translate.example.com',
   );

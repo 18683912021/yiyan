@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
-  const target = env.VITE_API_BASE_URL || `http://${env.VITE_API_HOST || '127.0.0.1'}:8010`;
+  const target = (env.VITE_API_BASE_URL || `http://${env.VITE_API_HOST || '127.0.0.1'}:8010`).replace(/\/(?:api\/?)?$/, '');
   return {
   plugins: [react()],
   define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')).version) },

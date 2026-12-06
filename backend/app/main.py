@@ -49,7 +49,7 @@ def _global_exception_handler(exc_type, exc_value, exc_tb):
 
 sys.excepthook = _global_exception_handler
 
-app = FastAPI(title="AI 实时翻译助手", version="1.0.0")
+app = FastAPI(title="AI 实时翻译助手", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     # Packaged Electron renderer loads file:// and sends Origin: null. Bearer
@@ -92,8 +92,10 @@ app.include_router(translation_router, prefix="/api")
 app.include_router(workspace_router, prefix="/api")
 
 
-@app.get("/health")
+@app.get("/health", include_in_schema=False)
+@app.get("/api/", include_in_schema=False)
+@app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": "1.0.0", "protocol": "translation.v1"}
+    return {"status": "ok", "version": app.version, "protocol": "translation.v1"}
 
 app.include_router(media.router, prefix="/api")

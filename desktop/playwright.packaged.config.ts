@@ -13,7 +13,7 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${port}`, trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   webServer: {
     command: '../backend/.venv/bin/python e2e/start_backend.py',
-    env: { TRANSLATION_TEST_PORT: port }, url: `http://127.0.0.1:${port}/health`,
+    env: { TRANSLATION_TEST_PORT: port }, url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false, timeout: 60_000,
   },
 });

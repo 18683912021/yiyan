@@ -4,17 +4,18 @@ const http = require('node:http');
 const path = require('node:path');
 
 test('actual Vite proxy reports an offline backend as structured 503 and preserves backend errors', async () => {
-  const upstream = http.createServer((_request, response) => {
+  const upstream = http.createServer((request, response) => {
+    assert.equal(request.url, '/api/auth/check-email');
     response.writeHead(422, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ detail: '保留后端参数校验结果' }));
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const previous = process.env.VITE_API_BASE_URL;
-  process.env.VITE_API_BASE_URL = `http://127.0.0.1:${upstream.address().port}`;
+  process.env.VITE_API_BASE_URL = `http://127.0.0.1:${upstream.address().port}/api`;
   let vite;
   try {
     const { createServer } = await import('vite');
-    vite = await createServer({ configFile: path.resolve(__dirname, '../vite.config.ts'), root: path.resolve(__dirname, '..'), server: { host: '127.0.0.1', port: 0 }, logLevel: 'silent' });
+    vite = await createServer({ configFile: path.resolve(__dirname, '../vite.config.ts'), root: path.resolve(__dirname, '..'), server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'silent' });
     await vite.listen();
     const base = `http://127.0.0.1:${vite.httpServer.address().port}`;
     const validation = await fetch(`${base}/api/auth/check-email`, { method: 'POST' });

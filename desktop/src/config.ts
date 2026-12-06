@@ -5,7 +5,7 @@
  * 生产模式 (Electron file://)：直连后端
  */
 const configuredBase = import.meta.env.VITE_API_BASE_URL || (import.meta.env.VITE_API_HOST ? `http://${import.meta.env.VITE_API_HOST}:8010` : 'http://127.0.0.1:8010');
-const serverBase = configuredBase.replace(/\/$/, '');
+const serverBase = configuredBase.replace(/\/(?:api\/?)?$/, '');
 export const API_HOST: string = new URL(serverBase).hostname;
 export const MAIN_STREAM_URL = `${serverBase.replace(/^http/, 'ws')}/api/ws/translation/stream`;
 export const API_BASE: string = import.meta.env.DEV ? '' : serverBase;

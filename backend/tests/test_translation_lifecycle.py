@@ -7,6 +7,76 @@ from app.services.translation_config import TranslationSettings
 from test_translation_api import command, hello, new_session, packet, until
 
 
+def test_preview_reaches_socket_before_final_and_only_final_is_saved(backend):
+    client, headers = backend["client"], backend["users"][0]["headers"]
+    sid = new_session(backend)["session_id"]
+    with client.websocket_connect("/api/ws/translation/stream", headers=headers) as ws:
+        hello(ws)
+        command(ws, sid, "start")
+        until(ws, "session.snapshot")
+        ws.send_bytes(packet(sid, final=False))
+        preview = until(ws, "translation.preview")[-1]["segment"]
+        assert preview["asr_state"] == "partial" and preview["preview_text"]
+        assert preview["translation_text"] == ""
+        assert not client.get(f"/api/translation/sessions/{sid}/segments", headers=headers).json()["items"]
+        command(ws, sid, "stop")
+        events = until(ws, "session.completed")
+        final = next(e["segment"] for e in events if e["type"] == "translation.final")
+        assert final["segment_id"] == preview["segment_id"] and final["translation_state"] == "done"
+        assert final["translation_text"] == "译文：" + final["source_text"] and "preview_text" not in final
+    assert client.get(f"/api/translation/sessions/{sid}/segments", headers=headers).json()["items"] == [final]
+
+
+def test_preview_coalesces_continuous_speech_and_discards_corrected_drafts(backend, monkeypatch):
+    from app.services.translation_asr import ASRResult
+    from app.services.translation_session import TranslationSessionContext
+
+    sid = new_session(backend)["session_id"]
+    async def exercise():
+        manager = backend["manager"]
+        row, session = await manager.repo.get_session(sid)
+        ctx = TranslationSessionContext(manager, row, dict(session, status="live"))
+        keys, calls, events = {}, [], []
+        first_token, release = asyncio.Event(), asyncio.Event()
+
+        async def stream(request, context, terms, max_tokens):
+            calls.append(request["source_text"])
+            yield request["source_text"]
+            first_token.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                # An already dispatched upstream chunk can race cancellation.
+                yield "obsolete"
+
+        async def emit(kind, *, segment):
+            events.append((kind, segment.copy()))
+
+        async def speak(text, final=False):
+            await ctx.on_asr("system", keys, ASRResult("one", text, final, 0, 1000))
+
+        monkeypatch.setattr(manager.translator, "stream", stream)
+        ctx.emit = emit
+        try:
+            await speak("We will")
+            await speak("We will meet")
+            await asyncio.wait_for(first_token.wait(), 2)
+            await speak("We will meet tomorrow")
+            assert events[-1][1]["preview_text"] == "We will meet"
+            await speak("We cannot meet")
+            assert "preview_text" not in events[-1][1]
+            await speak("We cannot meet today.", final=True)
+            release.set()
+            await asyncio.sleep(0)
+            assert calls == ["We will meet"]
+            assert events[-1][0] == "transcript.final" and "preview_text" not in events[-1][1]
+            assert not any("obsolete" in s.get("preview_text", "") for _, s in events)
+        finally:
+            release.set()
+            await ctx.shutdown()
+    backend["client"].portal.call(exercise)
+
+
 def test_transient_model_error_retries_once_with_new_revision(backend, monkeypatch):
     from app.services.translation_service import TranslationError
     attempts = 0

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from app.services.audio_service import AudioPacketHeader, ProtocolError
 from app.services.translation_asr import ASRError, VolcASRProvider
 from app.services.translation_provider import create_provider, provider_ready
+from app.services.translation_preview import TrackPreview
 from app.services.asr_capacity import ASRCapacity
 from app.services.translation_config import TranslationSettings
 from app.services.translation_repository import TranslationRepository
@@ -36,6 +37,7 @@ class TranslationSessionContext:
         self.asr_lease = None
         self.provider_generation = 0
         self.queues = {source: asyncio.Queue(maxsize=self.settings.max_pending_per_track) for source in self.tracks}
+        self.previews = {source: TrackPreview(self) for source in self.tracks}
         self.workers = []
         self.lock = asyncio.Lock()
         self.command_results = OrderedDict()
@@ -278,6 +280,8 @@ class TranslationSessionContext:
             keys[result.key] = segment
         segment.update(source_text=result.text, source_revision=segment["source_revision"] + 1,
                        end_ms=result.end_ms, time_precision=result.time_precision)
+        if result.final or self.status == "live":
+            self.previews[source].observe(segment, result.final)
         self._remember(segment)
         if not result.final:
             await self.emit("transcript.partial", segment=segment)
@@ -328,8 +332,11 @@ class TranslationSessionContext:
             await asyncio.gather(*(provider.close() for provider in providers.values()), return_exceptions=True)
             await self.emit("session.error", code="ASR_DRAIN_FAILED", message="语音识别未完整结束，已保存可用字幕", retryable=False)
         await self._release_asr()
+        for preview in self.previews.values():
+            preview.stop()
         for segment in list(self.segments.values()):
             if segment["asr_state"] == "partial":
+                segment.pop("preview_text", None)
                 segment.update(asr_state="interrupted", translation_state="error", error_code="ASR_INCOMPLETE", can_retry=False)
                 await self._persist(lambda item=segment: self.repo.save_source(item))
                 await self.emit("segment.error", segment=segment, retryable=False)
@@ -469,6 +476,8 @@ class TranslationSessionContext:
         self.disconnect_task = asyncio.create_task(expire())
 
     async def shutdown(self):
+        for preview in self.previews.values():
+            preview.stop()
         if self.disconnect_task:
             self.disconnect_task.cancel()
         if self.watchdog:
@@ -497,6 +506,8 @@ class TranslationSessionManager:
         self.settings = settings or TranslationSettings.from_env()
         self.capacity = ASRCapacity(self.settings.max_asr_connections, local=True if asr_factory is not None else None)
         self.semaphore = asyncio.Semaphore(self.settings.max_model_concurrency)
+        self.preview_slots = asyncio.Semaphore(max(1, self.settings.max_model_concurrency // 2))
+        self.active_previews = set()
         self.contexts = {}
         self.lock = asyncio.Lock()
         self.retry_tasks = set()
@@ -564,6 +575,8 @@ class TranslationSessionManager:
             segment.update(retried)
 
     async def _translate_once(self, segment, glossary, emit=None):
+        if self.semaphore.locked() and self.active_previews:
+            next(iter(self.active_previews)).cancel()
         async with self.semaphore:
             started = time.monotonic()
             segment.update(translation_state="streaming", error_code=None, can_retry=False)
@@ -591,6 +604,7 @@ class TranslationSessionManager:
             except Exception as exc:
                 segment.update(translation_state="error", error_code=exc.code if isinstance(exc, TranslationError) else "TRANSLATION_FAILED",
                                can_retry=exc.retryable if isinstance(exc, TranslationError) else True)
+            segment.pop("preview_text", None)
             if not await self.save_translation(segment, model_latency_ms=int((time.monotonic() - started) * 1000),
                                                   terms_used=[e["source_term"] for e in terms]):
                 return

@@ -31,8 +31,11 @@ android {
         applicationId "com.yiyan.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "0.3.2"
+        versionCode 5
+        versionName "0.3.3"
+        ndk {
+            abiFilters.addAll(reactNativeArchitectures.split(","))
+        }
     }
 
     signingConfigs {

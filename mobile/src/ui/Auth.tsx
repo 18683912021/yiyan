@@ -31,7 +31,7 @@ export function ServerSheet({
   close: () => void;
   saved?: () => void;
 }) {
-  const [server, setServer] = useState(API_BASE);
+  const [server, setServer] = useState(API_BASE + '/api');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -50,7 +50,7 @@ export function ServerSheet({
         autoCapitalize="none"
         keyboardType="url"
         autoCorrect={false}
-        placeholder="https://translate.example.com"
+        placeholder="https://yiyan.iyouzi.cc/api"
       />
       <Text style={s.muted}>
         {Platform.OS === 'ios'

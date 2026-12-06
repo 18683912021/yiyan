@@ -12,9 +12,13 @@ async function serve(handler, run) {
 
 test('accepts a running translation backend through a direct request', async () => {
   await serve((request, response) => {
-    assert.equal(request.url, '/health');
+    assert.equal(request.url, '/api/health');
     response.end(JSON.stringify({ status: 'ok', protocol: 'translation.v1' }));
-  }, async base => assert.deepEqual(await checkBackend(base), { ok: true, code: 'BACKEND_READY' }));
+  }, async base => {
+    for (const suffix of ['', '/api', '/api/']) {
+      assert.deepEqual(await checkBackend(base + suffix), { ok: true, code: 'BACKEND_READY' });
+    }
+  });
 });
 
 test('rejects a different service on the expected port', async () => {

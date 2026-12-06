@@ -17,6 +17,8 @@ def test_signature_and_engine_are_track_specific():
     params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
     signature = params.pop("signature")
     assert params["engine_model_type"] == "16k_en"
+    assert params["vad_silence_time"] == "600"
+    assert "vad_silence_time" not in signed_url("123", "test-id", "test-secret", "voice", "ja")
     canonical = parsed.netloc + parsed.path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
     assert signature == base64.b64encode(hmac.new(b"test-secret", canonical.encode(), hashlib.sha1).digest()).decode()
     assert "test-secret" not in url

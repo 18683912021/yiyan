@@ -5,7 +5,7 @@ export interface TranslationSegment {
   session_id: string; segment_id: string; source: AudioSource; segment_seq: number;
   start_ms: number; end_ms: number | null; time_precision: 'provider' | 'estimated';
   source_language: Language; target_language: Language; source_text: string; source_revision: number;
-  translation_text: string; translation_revision: number; request_id: string | null;
+  translation_text: string; preview_text?: string; translation_revision: number; request_id: string | null;
   asr_state: 'partial' | 'final' | 'interrupted'; translation_state: 'pending' | 'streaming' | 'done' | 'error';
   error_code?: string | null; can_retry: boolean;
 }

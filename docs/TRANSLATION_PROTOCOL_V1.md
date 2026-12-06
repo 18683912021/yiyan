@@ -1,6 +1,6 @@
 # 实时翻译协议 v1
 
-本协议用于新桌面翻译业务；旧移动端继续使用 `audio.capture.v1` 和旧端点。设计背景见 [改造方案](AI实时翻译助手改造方案.md)。所有网络字段使用 snake_case。
+本协议用于译言桌面端和手机端的实时翻译。设计背景见 [改造方案](AI实时翻译助手改造方案.md)。所有网络字段使用 snake_case。
 
 ## 身份与配置
 
@@ -78,6 +78,7 @@ partial 的 `end_ms` 可以为 null。`asr_state` 为 partial/final/interrupted�
 | `session.started/paused/resumed/draining/completed` | 完整 `session`，命令确认和状态 |
 | `session.snapshot` | 完整 `session` 与当前 `segments`；用于恢复和对齐 |
 | `transcript.partial/final` | 完整 `segment`；partial 为覆盖值，不是增量 |
+| `translation.preview` | 完整的当前段快照，`preview_text` 是可被下文修正的临时译文。只用于实时展示，历史和导出使用定稿字段 `translation_text`。 |
 | `translation.started/final` | 完整 `segment`；final 用完整译文校准 |
 | `translation.delta` | 字幕身份/版本、`request_id/chunk_index/delta` |
 | `segment.error` | 完整 `segment`，该段失败不删除原文 |

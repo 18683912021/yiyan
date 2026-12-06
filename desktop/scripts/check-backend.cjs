@@ -7,7 +7,7 @@ function checkBackend(target, timeoutMs = 3000) {
   return new Promise(resolve => {
     let url;
     try {
-      url = new URL(`${target.replace(/\/$/, '')}/health`);
+      url = new URL(`${target.replace(/\/(?:api\/?)?$/, '')}/api/health`);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error('protocol');
     } catch { resolve({ ok: false, code: 'INVALID_BACKEND_URL' }); return; }
     const request = (url.protocol === 'https:' ? https : http).get(url, response => {
