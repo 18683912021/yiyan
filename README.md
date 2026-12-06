@@ -4,6 +4,12 @@
 
 开发默认使用本地服务，桌面发布包连接译言线上服务。实现边界和真机验收项见 [实施验收记录](backend/UPGRADE_V2.md)。
 
+## 官网与桌面下载
+
+[译言官网](https://yiyan.iyouzi.cc/) 使用仓库根目录的 `index.html` 和 `website-assets/`，无需构建。Nginx 的站点目录为 `/www/wwwroot/yiyan.iyouzi.cc/`，`/api/` 继续反代至后端。
+
+发布新版时，将 `installers/` 中的 Mac、Windows 安装包放入站点的 `downloads/`，使用首页下载链接中的版本化文件名。同步更新首页的版本、架构、文件大小及 `website-assets/SHA256SUMS-<版本>.txt`。先发布并校验下载文件和静态资源，最后替换 `index.html`。
+
 ## 翻译版开发
 
 后端要求 Python 3.12。首次安装依赖、配置后迁移数据库：
