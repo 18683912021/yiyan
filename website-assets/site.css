@@ -36,8 +36,8 @@ section[id] { scroll-margin-top: 28px; }
 .brand { gap: 9px; width: fit-content; font-size: 26px; font-weight: 680; letter-spacing: .025em; white-space: nowrap; }
 .brand img { flex: none; }
 .main-nav { gap: clamp(20px, 3vw, 42px); font-size: 15px; font-weight: 550; }
-.text-nav, .back-top { padding-block: 10px; }
-.text-nav:hover, .back-top:hover, .gallery-panel figcaption a:hover { color: var(--pine); text-decoration: underline; text-underline-offset: 5px; }
+.text-nav, .footer-link { padding-block: 10px; }
+.text-nav:hover, .footer-link:hover, .gallery-panel figcaption a:hover { color: var(--pine); text-decoration: underline; text-underline-offset: 5px; }
 .nav-download { gap: 8px; border: 1px solid #819381; padding: 9px 17px; border-radius: 7px; }
 .nav-download .icon { width: 17px; height: 17px; }
 .nav-download:hover, .button-secondary:hover { background: #e8eee3; border-color: var(--pine); }
@@ -123,8 +123,9 @@ h1 span { color: var(--moss); font-family: var(--serif); font-weight: 700; lette
 .platform.icon { width: 26px; height: 26px; color: #f4f6e9; }
 .save.icon { margin-left: auto; width: 20px; height: 20px; color: #d7e4d1; }
 .footer { min-height: 80px; justify-content: space-between; gap: 20px; }
+.footer-identity { display: flex; align-items: center; gap: 20px; }
 .footer-brand { font-size: 19px; gap: 6px; }
-.back-top { font-size: 14px; color: var(--muted); }
+.footer-link { font-size: 14px; color: var(--muted); white-space: nowrap; }
 .back-top span { margin-left: 3px; font-size: 17px; }
 @media (max-width: 1020px) {
   .hero { gap: 28px; }
@@ -169,6 +170,9 @@ h1 span { color: var(--moss); font-family: var(--serif); font-weight: 700; lette
   .footer-brand { font-size: 19px; }
 }
 @media (max-width: 500px) {
+  .footer { padding-block: 12px; }
+  .footer-identity { flex-direction: column; align-items: flex-start; gap: 0; }
+  .footer-identity .footer-link { padding-block: 5px; }
   .main-nav .text-nav { display: none; }
   .nav-download { font-size: 14px; }
   .demo-picture { aspect-ratio: 1.48; }
